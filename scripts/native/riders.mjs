@@ -160,7 +160,7 @@ async function riderDamageType(choice, message) {
 }
 
 /** Eldritch Smite: offer to knock each Huge or smaller creature hit Prone. */
-async function smiteProne(choice, { hits }) {
+async function smiteProne(choice, { activity, hits }) {
   const done = [];
   for (const hit of hits) {
     const targetDoc = hit.token ? await fromUuid(hit.token) : null;
@@ -169,7 +169,7 @@ async function smiteProne(choice, { hits }) {
     const answer = await promptChoice("Eldritch Smite", `<p>Knock <strong>${escapeHTML(hit.name)}</strong> Prone?</p>`,
       [{ action: "prone", label: "Knock Prone" }, { action: "no", label: "No" }]);
     if (answer !== "prone") continue;
-    await applyMasteryChange({ kind: "prone", token: hit.token, actor: hit.actor });
+    await applyMasteryChange({ kind: "prone", token: hit.token, actor: hit.actor, source: activity?.actor?.uuid });
     done.push(`${hit.name} knocked Prone`);
   }
   return done;

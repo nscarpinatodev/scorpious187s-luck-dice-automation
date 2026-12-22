@@ -58,7 +58,7 @@ export async function smiteAfter(choice, { activity, hits }) {
       if (!result || result.passed) continue;
       const targetDoc = t.token ? await fromUuid(t.token) : null;
       const dest = attackerDoc && targetDoc ? pushDestination(attackerDoc, targetDoc, 10) : null;
-      if (dest) await applyMasteryChange({ kind: "push", token: t.token, actor: t.actor, x: dest.x, y: dest.y });
+      if (dest) await applyMasteryChange({ kind: "push", token: t.token, actor: t.actor, source: activity?.actor?.uuid, x: dest.x, y: dest.y });
       notes.push(`${t.name} pushed 10 ft`);
     }
   }

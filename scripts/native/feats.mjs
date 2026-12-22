@@ -26,7 +26,7 @@
 //   a check    — an ally: its next ability check (2024: with a skill or tool the helper is proficient in, which it
 //                picks) has Advantage, before the start of the helper's next turn (save-rules.mjs reads it).
 
-import { applyMasteryChange, masteryEffect, spaceTaken, MASTERY_FLAG } from "./mastery.mjs";
+import { applyMasteryChange, masteryEffect, spaceTaken, MASTERY_FLAG, MARK_CHANGES } from "./mastery.mjs";
 import { levelOf } from "./advantage.mjs";
 import { tokenDistance } from "./advantage.mjs";
 import { pickCreatures } from "./targeting.mjs";
@@ -120,7 +120,7 @@ export async function applyDamageFeats(message, activity, attackCard) {
         const answer = await promptChoice("Crusher", `<p>Move <strong>${escapeHTML(hit.name)}</strong> 5 ft away?</p>`,
           [{ action: "push", label: "Move It" }, { action: "no", label: "No" }]);
         if (answer !== "push") continue;
-        await applyMasteryChange({ kind: "push", token: hit.token, actor: hit.actor, x: dest.x, y: dest.y });
+        await applyMasteryChange({ kind: "push", token: hit.token, actor: hit.actor, source: actor.uuid, x: dest.x, y: dest.y });
         markUsed(actor, "crusher");
         notes.push(`Crusher: ${hit.name} moved 5 ft`);
         break;
@@ -146,7 +146,7 @@ export async function applyDamageFeats(message, activity, attackCard) {
       for (const hit of hits) {
         const effect = masteryEffect("slasher-slow", actor, hit.token, {
           name: "Slashed (Speed −10 ft)", img: "icons/svg/blood.svg", expiry: "sourceStart",
-          changes: [{ key: "system.attributes.movement.speeds.walk", type: "add", value: -10 }]
+          changes: MARK_CHANGES["slasher-slow"]
         });
         await applyMasteryChange({ kind: "slasher-slow", token: hit.token, actor: hit.actor, effect });
       }

@@ -20,7 +20,7 @@ import { requestApplyDamage } from "./apply.mjs";
 import { sourceItem, sourceActor, rulesOf, tokenDistance, hasLineOfSight, conduitMultiplier } from "./advantage.mjs";
 import { usesLeft, spendUses } from "./boosts.mjs";
 import { isTriggerClient } from "./lingering.mjs";
-import { applyMasteryChange, masteryEffect, pushDestination, pullDestination, attackerToken } from "./mastery.mjs";
+import { applyMasteryChange, masteryEffect, MARK_CHANGES, pushDestination, pullDestination, attackerToken } from "./mastery.mjs";
 import { askReaction } from "./reactions.mjs";
 import { pickCreatures } from "./targeting.mjs";
 import { MODULE_ID, debug, escapeHTML, promptChoice, isInvocationsEnabled, isLike, antimagicStops } from "./shared.mjs";
@@ -161,7 +161,7 @@ export async function applyInvocationsOnHit(message, activity) {
       if (!already) {
         const effect = masteryEffect("lethargy", actor, hit.token, {
           name: "Lance of Lethargy", img: "icons/svg/clockwork.svg", expiry: "sourceEnd", magical: true,
-          changes: [{ key: "system.attributes.movement.speeds.walk", type: "add", value: -10 }]
+          changes: MARK_CHANGES.lethargy
         });
         await applyMasteryChange({ kind: "lethargy", token: hit.token, actor: hit.actor, effect });
         done.push(`${hit.name}'s speed −10 ft (Lance of Lethargy)`);
@@ -176,14 +176,14 @@ export async function applyInvocationsOnHit(message, activity) {
       const dest = pushDestination(casterDoc, targetDoc);
       if (dest && await promptChoice("Repelling Blast", `<p>Push <strong>${escapeHTML(hit.name)}</strong> ${dest.feet} ft away?</p>`,
         [{ action: "move", label: "Push" }, { action: "no", label: "Don't Push" }]) === "move") {
-        await applyMasteryChange({ kind: "push", token: hit.token, actor: hit.actor, x: dest.x, y: dest.y });
+        await applyMasteryChange({ kind: "push", token: hit.token, actor: hit.actor, source: actor.uuid, x: dest.x, y: dest.y });
         done.push(`${hit.name} pushed ${dest.feet} ft (Repelling Blast)`);
       }
     } else if (grasp) {
       const dest = pullDestination(casterDoc, targetDoc);
       if (dest && await promptChoice("Grasp of Hadar", `<p>Pull <strong>${escapeHTML(hit.name)}</strong> ${dest.feet} ft toward you?</p>`,
         [{ action: "move", label: "Pull" }, { action: "no", label: "Don't Pull" }]) === "move") {
-        await applyMasteryChange({ kind: "push", token: hit.token, actor: hit.actor, x: dest.x, y: dest.y });
+        await applyMasteryChange({ kind: "push", token: hit.token, actor: hit.actor, source: actor.uuid, x: dest.x, y: dest.y });
         done.push(`${hit.name} pulled ${dest.feet} ft (Grasp of Hadar)`);
         markUsed(actor, "grasp-of-hadar");
         grasp = false;

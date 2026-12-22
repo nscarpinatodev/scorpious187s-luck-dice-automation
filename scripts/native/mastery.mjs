@@ -38,6 +38,13 @@ export const CLEAVE_FLAG = "cleave";            // on a Cleave attack's card: tr
 export const MARK_KINDS = ["sap", "slow", "vex", "lethargy", "stunning-strike", "studied-attacks", "silvery-barbs",
   "sentinel-halt", "crusher", "slasher", "slasher-slow", "mage-slayer", "help", "help-check"];
 
+// What a mark's effect changes, by kind; the others change nothing themselves (the module's rolls read them).
+const LESS_SPEED = [{ key: "system.attributes.movement.speeds.walk", type: "add", value: -10 }];
+export const MARK_CHANGES = {
+  "slow": LESS_SPEED, "slasher-slow": LESS_SPEED, "lethargy": LESS_SPEED,
+  "sentinel-halt": ["walk", "fly", "swim", "climb", "burrow"].map(m => ({ key: `system.attributes.movement.speeds.${m}`, type: "override", value: 0 }))
+};
+
 const LABELS = { graze: "Graze", topple: "Topple", sap: "Sap", vex: "Vex", slow: "Slow", push: "Push", cleave: "Cleave", nick: "Nick" };
 const PUSHABLE = new Set(["tiny", "sm", "med", "lg"]);
 
@@ -80,7 +87,8 @@ function hasMastery(actor, kind, attackerUuid) {
 
 /**
  * Make a mastery's change to a creature: an effect, the Prone status, or a push.
- * Runs where the creature can be changed; otherwise asks the primary GM.
+ * Runs where the creature can be changed; otherwise asks the primary GM, who checks that this user
+ * owns who's doing it (senders.mjs): `source`, the creature's uuid, for Prone and pushes; the effect says for marks.
  * Also used by the invocations (invocations.mjs): pushes, pulls, Lance of Lethargy.
  */
 export async function applyMasteryChange(change) {
@@ -142,7 +150,7 @@ async function topple(message, activity, hits) {
     })) ?? [];
     if (!result?.result) { results.push(`${hit.name}: no save`); continue; }
     if (result.result.passed) { results.push(`${hit.name} kept its footing`); continue; }
-    await applyMasteryChange({ kind: "prone", token: hit.token, actor: hit.actor });
+    await applyMasteryChange({ kind: "prone", token: hit.token, actor: hit.actor, source: activity.actor?.uuid });
     results.push(`${hit.name} knocked Prone`);
   }
   return results.length ? `DC ${dc} — ${results.join("; ")}` : null;
@@ -174,7 +182,7 @@ async function markEffect(kind, activity, hits) {
       if ([...(targetActor.effects ?? [])].some(e => e.getFlag?.(MODULE_ID, MASTERY_FLAG)?.kind === "slow")) continue;
       const effect = masteryEffect("slow", attacker, hit.token, {
         name: "Slowed (Weapon Mastery)", img: "icons/svg/clockwork.svg", expiry: "sourceStart",
-        changes: [{ key: "system.attributes.movement.speeds.walk", type: "add", value: -10 }]
+        changes: MARK_CHANGES.slow
       });
       await applyMasteryChange({ kind: "slow", token: hit.token, actor: hit.actor, effect });
       done.push(`${hit.name}'s speed −10 ft`);
@@ -276,7 +284,7 @@ async function push(activity, hits, message) {
       `<p>Push <strong>${escapeHTML(hit.name)}</strong> ${dest.feet} ft away?</p>`,
       [{ action: "push", label: "Push" }, { action: "no", label: "Don't Push" }]);
     if (choice !== "push") continue;
-    await applyMasteryChange({ kind: "push", token: hit.token, actor: hit.actor, x: dest.x, y: dest.y });
+    await applyMasteryChange({ kind: "push", token: hit.token, actor: hit.actor, source: activity.actor?.uuid, x: dest.x, y: dest.y });
     done.push(`${hit.name} pushed ${dest.feet} ft`);
   }
   return done.length ? done.join("; ") : null;

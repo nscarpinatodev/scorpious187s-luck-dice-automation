@@ -46,8 +46,12 @@ export function setSocket(value) { socket = value; }
 
 // Luck Dice prompts on d20 cards still in progress, by card id.
 export const pendingLuckChecks = new Map();
-// Save requests this (the caster's) client is waiting on, by request id.
+// Save requests this (the caster's) client is waiting on, by request id: { asked, finish }.
 export const pendingSaveRequests = new Map();
+
+/** Whether an answer comes from who was asked: that user, or any GM when it was the GM (null). */
+export const answeredBy = (asked, senderId) =>
+  asked === null ? !!game.users.get(senderId)?.isGM : asked === senderId;
 
 /** Track an in-progress Luck Dice prompt for a card, so automation can wait for it. */
 export function trackPending(map, id, promise) {

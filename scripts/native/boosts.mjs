@@ -129,7 +129,7 @@ async function removeEffects(effects) {
 async function endSpell(mark) {
   const caster = sourceActor(mark), item = sourceItem(mark);
   if (caster?.isOwner && item) await caster.endConcentration?.(item);
-  else if (caster && item) socket?.emit("endBoostSpell", { caster: caster.uuid, item: item.uuid });
+  else if (caster && item) socket?.emit("endBoostSpell", { caster: caster.uuid, item: item.uuid, mark: mark.uuid });
   if (mark.parent?.effects?.get?.(mark.id)) await removeEffects([mark]);
 }
 

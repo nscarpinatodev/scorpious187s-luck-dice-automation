@@ -113,7 +113,7 @@ export async function onFeatureUsed(activity, usageConfig, results) {
     if (/forceful/i.test(activity.name ?? "") && me) {
       for (const t of targets) {
         const dest = pushDestination(me, t, 15);
-        if (dest) await applyMasteryChange({ kind: "push", token: t.uuid, actor: t.actor.uuid, x: dest.x, y: dest.y });
+        if (dest) await applyMasteryChange({ kind: "push", token: t.uuid, actor: t.actor.uuid, source: actor.uuid, x: dest.x, y: dest.y });
       }
     }
   }

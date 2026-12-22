@@ -131,12 +131,14 @@ export function requestSaves(rollerId, request) {
       pendingSaveRequests.delete(requestId);
       resolve(noResults(request.targets));
     }, SAVE_RESPONSE_TIMEOUT);
-    pendingSaveRequests.set(requestId, (results) => {
+    pendingSaveRequests.set(requestId, { asked: rollerId, finish: (results) => {
       clearTimeout(timeout);
       pendingSaveRequests.delete(requestId);
-      resolve(results);
-    });
-    const payload = { ...request, requestId, from: game.user.id };
+      // Only for the creatures asked about.
+      const list = Array.isArray(results) ? results : [];
+      resolve(list.filter(r => request.targets.some(t => (t.token ?? null) === (r?.token ?? null))));
+    } });
+    const payload = { ...request, requestId };
     if (rollerId === null) socket.emit("rollGMSaves", payload);
     else socket.emit("rollPlayerSave", { ...payload, to: rollerId });
   });
