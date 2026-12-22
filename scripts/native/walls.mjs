@@ -23,6 +23,7 @@
 // creatures cut off from the area's centre are left out of its targets.
 
 import { askReaction } from "./reactions.mjs";
+import { levelOf } from "./advantage.mjs";
 import { isTriggerClient } from "./lingering.mjs";
 import { MODULE_ID, debug, escapeHTML, promptChoice, isWallSpellsEnabled, socket, resolveTarget } from "./shared.mjs";
 
@@ -106,10 +107,12 @@ export async function buildWallsGM({ identifier, regions, concentration, caster,
       sound: spec.sound ? types.sense.NORMAL : types.sense.NONE,
       flags: { [MODULE_ID]: { [WALL_OF_FLAG]: uuid, [BLOCKS_EFFECT_FLAG]: blocksEffectFor(identifier, activityName) } }
     }));
+    // Where creatures in the way can go is worked out first: only the walls already there may stop them.
+    const pushes = spec.push ? plannedPushes(scene, segments) : [];
     const walls = await scene.createEmbeddedDocuments("Wall", data);
     await region.setFlag(MODULE_ID, WALL_SPELL_FLAG, { identifier, walls: walls.map(w => w.id), concentration, caster, activityName: activityName ?? "" });
     console.log(`[${MODULE_ID}] wall spells: ${spell ?? identifier} — ${walls.length} wall(s)`);
-    if (spec.push) await pushAside(scene, segments, { caster, spell: spell ?? identifier });
+    if (pushes.length) await pushAside(pushes, { caster, spell: spell ?? identifier });
   }
 }
 
@@ -149,7 +152,17 @@ export function segmentHitsRect([x0, y0, x1, y1], { x, y, w, h }) {
 const COMPASS = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
 const compass = (nx, ny) => COMPASS[((Math.round(Math.atan2(ny, nx) / (Math.PI / 4)) % 8) + 8) % 8];
 
-/** The two places a token can be pushed to, clear of every segment: [{ side, label, x, y }]. */
+/** Whether a wall already on the scene stands between a token and a spot (its top-left there). */
+function wallBetween(tokenDoc, pos) {
+  if (tokenDoc.parent !== canvas?.scene) return false; // only the viewed scene's walls can be tested
+  const size = canvas.grid?.size ?? 100, elevation = Number(tokenDoc.elevation) || 0, level = levelOf(tokenDoc);
+  const center = ({ x, y }) => ({ x: x + (tokenDoc.width * size) / 2, y: y + (tokenDoc.height * size) / 2, elevation });
+  try {
+    return !!CONFIG.Canvas?.polygonBackends?.move?.testCollision?.(center(tokenDoc), center(pos), { type: "move", mode: "any", ...(level ? { level } : {}) });
+  } catch { return false; }
+}
+
+/** The places a token can be pushed to, one each side, clear of every segment and not through another wall: [{ side, label, x, y }]. */
 export function pushOptions(tokenDoc, segment, segments) {
   const grid = canvas?.grid;
   const size = grid?.size ?? 100;
@@ -163,6 +176,7 @@ export function pushOptions(tokenDoc, segment, segments) {
       let pos = { x: tokenDoc.x + normal[0] * sign * shift, y: tokenDoc.y + normal[1] * sign * shift };
       pos = grid?.getSnappedPoint?.(pos, { mode: globalThis.CONST?.GRID_SNAPPING_MODES?.TOP_LEFT_CORNER ?? 16 }) ?? pos;
       if (segments.some(s => segmentHitsRect(s, tokenRect(tokenDoc, pos)))) continue;
+      if (wallBetween(tokenDoc, pos)) break; // no going further that way
       options.push({ side, label: `Push to the ${compass(normal[0] * sign, normal[1] * sign)} side`, x: Math.round(pos.x), y: Math.round(pos.y) });
       break;
     }
@@ -170,22 +184,30 @@ export function pushOptions(tokenDoc, segment, segments) {
   return options;
 }
 
-/** Push each creature a new wall cuts through to the side the caster picks. */
-async function pushAside(scene, segments, { caster, spell }) {
-  const casterActor = caster ? await fromUuid(caster) : null;
+/** Each creature the new walls cut through, with where it can go: [{ tokenDoc, options }]. */
+function plannedPushes(scene, segments) {
+  const pushes = [];
   for (const tokenDoc of [...(scene.tokens ?? [])]) {
     if (!tokenDoc.actor) continue;
     const segment = segments.find(s => segmentHitsRect(s, tokenRect(tokenDoc)));
-    if (!segment) continue;
-    const options = pushOptions(tokenDoc, segment, segments);
-    if (!options.length) continue;
+    const options = segment ? pushOptions(tokenDoc, segment, segments) : [];
+    if (options.length) pushes.push({ tokenDoc, options });
+  }
+  return pushes;
+}
+
+/** Push each creature a new wall cuts through to the side the caster picks. */
+async function pushAside(pushes, { caster, spell }) {
+  const casterActor = caster ? await fromUuid(caster) : null;
+  for (const { tokenDoc, options } of pushes) {
     let answer = casterActor ? await askReaction(casterActor, {
       kind: "wallSide", actor: casterActor.uuid, targetName: tokenDoc.name, spell, options: options.map(({ side, label }) => ({ side, label }))
     }) : null;
     // The GM decides when the caster's player didn't (offline, closed, timed out).
     if (!answer?.side && game.user.isGM) answer = await answerWallSide({ targetName: tokenDoc.name, spell, options, gmFallback: true });
     const chosen = options.find(o => o.side === answer?.side) ?? options[0];
-    await tokenDoc.update({ x: chosen.x, y: chosen.y }, { [MODULE_ID]: { forced: true } });
+    // The new walls stand in its space by now, and would stop the move.
+    await tokenDoc.update({ x: chosen.x, y: chosen.y }, { constrainOptions: { ignoreWalls: true }, [MODULE_ID]: { forced: true } });
     debug(`wall spells: pushed ${tokenDoc.name} — ${chosen.label}`);
   }
 }
