@@ -274,8 +274,13 @@ async function useReaction(item, actor, tokenDoc, { aim } = {}) {
     : await activity.use({ subsequentActions: false }, { configure: false }, {});
   if (!results) return null;
   const usage = results.message;
-  if (REACTIONS[item.system.identifier]?.when === "hit" && (usage?.system?.getEffects?.()?.length || activity.effects?.length)) {
-    await requestApplyEffects(usage, [{ actor: actor.uuid, token: tokenDoc?.uuid ?? null, name: tokenDoc?.name ?? actor.name }]);
+  // Only what raises its own AC: another reaction's effect may be for someone else (Silvery Barbs' advantage). Applied
+  // whether or not Apply Activity Effects is on, since the AC bonus is what was offered.
+  if (REACTIONS[item.system.identifier]?.acBonus && usage) {
+    const effectIds = ((await usage.system?.getEffects?.()) ?? []).filter(e => e?.type !== "enchantment").map(e => e.id);
+    if (effectIds.length) {
+      await requestApplyEffects(usage, [{ actor: actor.uuid, token: tokenDoc?.uuid ?? null, name: tokenDoc?.name ?? actor.name, effectIds }]);
+    }
   }
   return { activity, usage };
 }
@@ -373,19 +378,19 @@ export async function answerReaction(payload) {
 
 // ── Asker side ────────────────────────────────────────────────────────────────
 
-// Reaction prompts this client is waiting on, by request id: the function that settles each; and its timer.
+// Reaction prompts this client is waiting on, by request id: { asked (a user's id, or null: the GM), finish }; and its timer.
 export const pendingReactions = new Map();
 const reactionTimers = new Map();
 
 /** The asker's side of reactionBusy: the creature has chosen and is working on it — wait longer. */
 export function extendReaction(requestId, ms = BUSY_TIMEOUT) {
-  const finish = pendingReactions.get(requestId);
+  const finish = pendingReactions.get(requestId)?.finish;
   if (!finish) return;
   clearTimeout(reactionTimers.get(requestId));
   reactionTimers.set(requestId, setTimeout(() => finish(null), ms));
 }
 
-/** The responder's side: tell the client that asked (when it's another) that an answer is on its way. */
+/** The responder's side: tell the client that asked (`from`, set by index.mjs from the real sender) that an answer is on its way. */
 export function noteBusy(payload) {
   if (payload?.requestId && payload.from && payload.from !== game.user?.id) socket?.emit("reactionBusy", { to: payload.from, requestId: payload.requestId });
 }
@@ -407,8 +412,8 @@ export function askReaction(actor, payload, { timeout: wait = RESPONSE_TIMEOUT }
       resolve(result ?? null);
     };
     reactionTimers.set(requestId, setTimeout(() => finish(null), wait));
-    pendingReactions.set(requestId, finish);
-    const message = { ...payload, requestId, from: game.user.id };
+    pendingReactions.set(requestId, { asked: player?.id ?? null, finish });
+    const message = { ...payload, requestId };
     if (player) socket.emit("offerReaction", { ...message, to: player.id });
     else socket.emit("offerReactionGM", message);
   });
@@ -564,7 +569,7 @@ export async function offerSilveryBarbs(message, roll, actor, rollType) {
 async function rebuke(wearerDoc, attackerDoc, amount) {
   await dealInvocationDamage(wearerDoc.actor, `Rebuke of the Talisman — ${wearerDoc.name}`, amount, "psychic", [attackerDoc]);
   const dest = pushDestination(wearerDoc, attackerDoc);
-  if (dest) await applyMasteryChange({ kind: "push", token: attackerDoc.uuid, actor: attackerDoc.actor?.uuid, x: dest.x, y: dest.y });
+  if (dest) await applyMasteryChange({ kind: "push", token: attackerDoc.uuid, actor: attackerDoc.actor?.uuid, source: wearerDoc.actor?.uuid, x: dest.x, y: dest.y });
 }
 
 /** Tomb of Levistus's ice: Incapacitated, speed 0 and vulnerable to fire until the end of the warlock's next turn. */

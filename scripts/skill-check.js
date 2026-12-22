@@ -193,7 +193,7 @@ async function updateGMCheckCard(gmCardId, actorId, finalTotal, passed) {
   const message = game.messages.get(gmCardId);
   if (!message) return;
   const data = message.getFlag?.(MODULE_ID, "checkCard");
-  if (!data) return;
+  if (!data?.statuses?.[actorId]) return; // only the characters asked
 
   data.statuses[actorId] = {
     ...data.statuses[actorId],
@@ -679,11 +679,36 @@ Hooks.once("init", () => {
 
 // ── Socket handler (registered in ready hook) ─────────────────────────────────
 
+/**
+ * Whether a card is `sender`'s own use of something, aimed at this actor. Foundry's server lets a player
+ * create cards only in their own name, so the author is proof of who made it. The targets are the card's
+ * own (dnd5e's) or those Midi hit: Midi records an area's before the saves are rolled, dnd5e's list later.
+ */
+function isOwnUseOn(sender, card, actor) {
+  if (card?.type !== "usage" || card.author?.id !== sender.id) return false;
+  const hit = Object.values(card.system?.midi?.records ?? {})
+    .flatMap(scene => Object.values(scene ?? {}))
+    .filter(record => record?.hit || record?.hitEC)
+    .map(record => record.uuid);
+  const tokens = [...(card.system?.targets ?? []).map(t => t.token), ...hit].filter(Boolean);
+  return tokens.some(uuid => {
+    try { return fromUuidSync(uuid)?.actor?.id === actor.id; } catch { return false; }
+  });
+}
+
 Hooks.once("ready", () => {
   console.log(`[${MODULE_ID}] skill-check.js ready — registering socket listener.`);
 
-  game.socket.on(`module.${MODULE_ID}`, async (data) => {
+  // `senderId` is who really sent the message: Foundry's server adds it. Nothing in `data` is proof of that,
+  // so requests are taken only from a GM (a Midi save's also from the player whose spell it is), and a
+  // character's results only from someone who owns it.
+  game.socket.on(`module.${MODULE_ID}`, async (data, senderId) => {
+    const sender = game.users.get(senderId);
+    if (!sender) return;
+    const fromOwner = () => !!game.actors.get(data.actorId)?.testUserPermission(sender, "OWNER");
+
     if (data?.type === "checkRequest") {
+      if (!sender.isGM) return;
       const actor = game.actors.get(data.actorId);
       // Only the non-GM owner of the actor handles this; the GM handles via dispatchCheckRequests.
       if (!actor || game.user.isGM || !actor.isOwner) return;
@@ -691,35 +716,42 @@ Hooks.once("ready", () => {
       await rollSkillForCheck(actor, data.checkValue, data.dc, data.showDC ?? false, data.gmCardId ?? null, data.advantageMode ?? "normal");
 
     } else if (data?.type === "midiSaveFailed") {
-      // Player client: show the luck dice prompt, sending each step back so the GM
-      // can show it on Midi's card (which this client can't write to), then
-      // report the result.
+      // Player client: show the luck dice prompt, sending each step back so the asker
+      // can show it on Midi's card (which this client can't write to), then report the
+      // result. Midi runs a use on the client of whoever made it, so the asker is a GM,
+      // or the player whose spell it is. Replies go to the asker alone.
       const actor = game.actors.get(data.actorId);
       if (!actor || game.user.isGM || !actor.isOwner) return;
-      debug(`skill-check socket: received midiSaveFailed for ${actor.name}`);
-      const reporter = (entry) => game.socket.emit(`module.${MODULE_ID}`, {
-        type: "midiSaveStep", actorId: actor.id, entry
-      });
-      const result = await runMidiSavePrompt(
-        actor, data.rollTotal, data.dc,
-        data.formula ?? "1d20", data.d20Result ?? null,
-        data.rollMsgId ?? null, data.rollMsgContent ?? "",
-        null, reporter
-      );
-      game.socket.emit(`module.${MODULE_ID}`, {
-        type:       "midiSaveResult",
-        actorId:    actor.id,
-        passed:     result?.passed    ?? false,
-        finalTotal: result?.finalTotal ?? data.rollTotal
-      });
+      const reply = (message) => game.socket.emit(`module.${MODULE_ID}`, { ...message, actorId: actor.id }, { recipients: [senderId] });
+      const rollTotal = Number(data.rollTotal) || 0;
+      const dc        = Number(data.dc) || 0;
+      let result = null;
+      if (sender.isGM || isOwnUseOn(sender, game.messages.get(data.cardId), actor)) {
+        debug(`skill-check socket: received midiSaveFailed for ${actor.name}`);
+        try {
+          result = await runMidiSavePrompt(
+            actor, rollTotal, dc,
+            String(data.formula ?? "1d20"), Number(data.d20Result) || null,
+            null, "", null, (entry) => reply({ type: "midiSaveStep", entry })
+          );
+        } catch (err) {
+          console.error(`[${MODULE_ID}] midiSaveFailed error:`, err);
+        }
+      } else {
+        console.warn(`[${MODULE_ID}] ignored "midiSaveFailed" from ${sender.name}: not from their own use on ${actor.name}`);
+      }
+      // Answered even when refused or failed, so the asker's workflow goes on at once.
+      reply({ type: "midiSaveResult", passed: result?.passed ?? false, finalTotal: result?.finalTotal ?? rollTotal });
 
-    } else if (data?.type === "midiSaveStep" && game.user.isGM) {
-      // GM client: a player spent luck on a Midi save — show the step on Midi's card.
-      pendingMidiSaveResults.get(data.actorId)?.onStep?.(data.entry);
+    } else if (data?.type === "midiSaveStep") {
+      // The asker's client: a player spent luck on a Midi save — show the step on Midi's card.
+      if (!fromOwner()) return;
+      const { label, detail, total } = data.entry ?? {};
+      pendingMidiSaveResults.get(data.actorId)?.onStep?.({ label: String(label ?? ""), detail: String(detail ?? ""), total: Number(total) || 0 });
 
-    } else if (data?.type === "midiSaveResult" && game.user.isGM) {
-      // GM client: resolve the pending Promise so postCheckSaves can apply the pass.
-      const pending = pendingMidiSaveResults.get(data.actorId);
+    } else if (data?.type === "midiSaveResult") {
+      // The asker's client: resolve the pending Promise so postCheckSaves can apply the pass.
+      const pending = fromOwner() ? pendingMidiSaveResults.get(data.actorId) : null;
       if (pending) {
         clearTimeout(pending.timeoutId);
         pendingMidiSaveResults.delete(data.actorId);
@@ -727,8 +759,9 @@ Hooks.once("ready", () => {
       }
 
     } else if (data?.type === "checkResult" && game.user.isGM) {
+      if (!fromOwner()) return;
       debug(`skill-check socket: received checkResult for actorId=${data.actorId} total=${data.finalTotal} passed=${data.passed}`);
-      await updateGMCheckCard(data.gmCardId, data.actorId, data.finalTotal, data.passed);
+      await updateGMCheckCard(data.gmCardId, data.actorId, Number(data.finalTotal) || 0, !!data.passed);
 
       // Apply hide-from-GM: whisper the player's roll card to the player only.
       let hideCards = false;
@@ -736,7 +769,7 @@ Hooks.once("ready", () => {
       if (hideCards && data.rollMsgId) {
         const actor   = game.actors.get(data.actorId);
         const rollMsg = game.messages.get(data.rollMsgId);
-        if (rollMsg && actor) {
+        if (rollMsg && actor && rollMsg.author?.id === senderId) { // the player's own roll card
           const ownerIds = game.users.filter(u => !u.isGM && actor.testUserPermission(u, "OWNER")).map(u => u.id);
           if (ownerIds.length > 0) await rollMsg.update({ whisper: ownerIds }).catch(() => {});
         }

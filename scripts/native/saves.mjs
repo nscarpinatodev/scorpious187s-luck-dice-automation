@@ -43,14 +43,16 @@ export const noResults = (targets) => targets.map(t => ({ token: t.token, result
  * own save stays a normal card, where they see their roll, any Luck Dice spent,
  * and the result.
  */
-export async function rollAutomatedSave(target, { activityUuid, activityName, usageId, ability, dc, fastForward, link }) {
+export async function rollAutomatedSave(target, { activityUuid, activityName, usageId, ability, dc, fastForward, link, advantage, disadvantage }) {
   const { tokenDoc, actor } = await resolveTarget(target);
   if (!actor?.rollSavingThrow) return null;
   const activity = activityUuid ? await fromUuid(activityUuid) : null;
 
   const rollData = { ability, target: dc, ...(fastForward ? NO_DIALOG : {}) };
   // Heightened Spell (metamagic.mjs): this creature saves with disadvantage.
-  if (target.heightened) rollData.disadvantage = true;
+  if (target.heightened || disadvantage) rollData.disadvantage = true;
+  // A repeat save with its own terms (repeat-saves.mjs): Hideous Laughter's on taking damage.
+  if (advantage) rollData.advantage = true;
   if (activity?.save?.bonus) {
     const bonus     = CONFIG.Dice.BasicRoll.replaceFormulaData(activity.save.bonus, activity.getRollData(), { missing: 0 });
     const bonusData = CONFIG.Dice.BasicRoll.constructParts({ activityBonus: bonus });
@@ -131,12 +133,14 @@ export function requestSaves(rollerId, request) {
       pendingSaveRequests.delete(requestId);
       resolve(noResults(request.targets));
     }, SAVE_RESPONSE_TIMEOUT);
-    pendingSaveRequests.set(requestId, (results) => {
+    pendingSaveRequests.set(requestId, { asked: rollerId, finish: (results) => {
       clearTimeout(timeout);
       pendingSaveRequests.delete(requestId);
-      resolve(results);
-    });
-    const payload = { ...request, requestId, from: game.user.id };
+      // Only for the creatures asked about.
+      const list = Array.isArray(results) ? results : [];
+      resolve(list.filter(r => request.targets.some(t => (t.token ?? null) === (r?.token ?? null))));
+    } });
+    const payload = { ...request, requestId };
     if (rollerId === null) socket.emit("rollGMSaves", payload);
     else socket.emit("rollPlayerSave", { ...payload, to: rollerId });
   });

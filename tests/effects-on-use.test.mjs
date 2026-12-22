@@ -108,3 +108,34 @@ test("two requests for the same effect on the same creature: applied once, the s
   assert.deepEqual(applied, ["Wizard:Shield", "Wizard:Shield:again"]);
   assert.equal(wizard.document.actor.effects.length, 1);
 });
+
+// ── Confirm Targets ───────────────────────────────────────────────────────────
+const untarget = (id) => canvas.tokens.setTargets([...game.user.targets].map(t => t.id).filter(t => t !== id));
+
+test("Confirm Targets: the effect goes to the creatures confirmed, and to no one if cancelled", async () => {
+  settings.targetConfirmation = "all";
+  const cleric = creature("Cleric"), ally = creature("Fighter"), other = creature("Bystander");
+  const bless = () => spell(cleric, { range: "ft", identifier: "bless" });
+  canvas.tokens.setTargets([ally.document.id, other.document.id]);
+  env.dialogs.push(async () => { untarget(other.document.id); return "ok"; });
+  await applyUseEffects(bless(), { message: usageOf(effect("Bless")) });
+  assert.deepEqual(applied, ["Fighter:Bless"]);
+  env.dialogs.push(async () => "cancel");
+  await applyUseEffects(bless(), { message: usageOf(effect("Bless")) });
+  assert.deepEqual(applied, ["Fighter:Bless"]);
+  assert.equal(env.dialogs.length, 0);
+});
+
+test("Confirm Targets: not asked when it can only be for the caster; not asked twice when the roll asked", async () => {
+  settings.targetConfirmation = "all";
+  const wizard = creature("Wizard"), ally = creature("Fighter");
+  game.user.targets = new Set();
+  await applyUseEffects(spell(wizard), { message: usageOf(effect("Mage Armor")) });                    // nobody targeted
+  await applyUseEffects(spell(wizard, { range: "self", affects: "self" }), { message: usageOf(effect("Shield")) });
+  assert.deepEqual(applied, ["Wizard:Mage Armor", "Wizard:Shield"]);
+  const heal = () => spell(wizard, { type: "heal" });
+  await applyUseEffects(heal(), { message: usageOf(effect("Aid")) }, Promise.resolve([ally.document]));
+  assert.deepEqual(applied.slice(2), ["Fighter:Aid"]);
+  await applyUseEffects(heal(), { message: usageOf(effect("Aid")) }, Promise.resolve(null));
+  assert.equal(applied.length, 3);
+});

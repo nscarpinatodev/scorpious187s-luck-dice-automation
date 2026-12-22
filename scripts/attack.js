@@ -16,7 +16,7 @@ const {
   MODULE_ID, LUCK_DICE_ITEM_NAME, IMPACT_DICE_ITEM_NAME,
   workflowState, pendingMidiSaveResults, clamp, debug,
   getWorkflowKey, getState, getDiceUses,
-  updateLuckUses, actorHasLuckDice, isWorkflowResponder,
+  updateLuckUses, actorHasLuckDice,
   promptChoice, promptSlider, buildFakeRoll, getKeptD20Result, spendDiceFromPools,
   evaluateReroll, buildDiceAvailableHTML, whisperLuckRegain, maybeRegainLuckDie,
   isLuckDiceEnabled, isInspirationEnabled, actorHasInspiration, consumeInspiration,
@@ -391,7 +391,7 @@ async function promptLuckOnMiss(attack) {
 
 async function promptLuckOnDamage(workflow) {
   const actor = workflow?.actor;
-  if (!actor) return;
+  if (!actor || (!game.user?.isGM && actor.hasPlayerOwner && !actor.isOwner)) return;
 
   const state = getState(workflow);
   if (state.damagePrompted) return;
@@ -553,16 +553,20 @@ async function runMidiSavePrompt(actor, rollTotal, dc, formula, d20Result, rollM
 }
 
 /**
- * Emit a midiSaveFailed socket to the owning player and await their result.
- * The Promise resolves when the player's client emits midiSaveResult back, or
- * with null after 60 seconds without a response.
+ * Emit a midiSaveFailed socket to the owning player (`owner`) and await their
+ * result. The Promise resolves when that player's client emits midiSaveResult
+ * back, or with null after 60 seconds without a response.
+ *
+ * Midi runs a use only on the client of whoever made it, so this runs there: the
+ * GM's client, or a player's for their own spell. A player's request is taken
+ * only with the spell's card (`cardId`) — see skill-check.js's listener.
  *
  * The player's client can't write to Midi's card (usually owned by whoever used
  * the item), so it sends each luck step back as midiSaveStep; onStep writes it
  * here, in order. Each step also restarts the timeout, since the player is still
  * deciding. The result resolves only after every step has been written.
  */
-function requestMidiSaveFromPlayer(actor, rollTotal, dc, formula, d20Result, rollMsgId, rollMsgContent, onStep = null) {
+function requestMidiSaveFromPlayer(owner, cardId, actor, rollTotal, dc, formula, d20Result, onStep = null) {
   let steps = Promise.resolve();
   const result = new Promise((resolve) => {
     const expire  = () => { pendingMidiSaveResults.delete(actor.id); resolve(null); };
@@ -576,9 +580,8 @@ function requestMidiSaveFromPlayer(actor, rollTotal, dc, formula, d20Result, rol
 
     game.socket.emit(`module.${MODULE_ID}`, {
       type: "midiSaveFailed",
-      actorId: actor.id, rollTotal, dc, formula,
-      d20Result, rollMsgId, rollMsgContent
-    });
+      actorId: actor.id, cardId, rollTotal, dc, formula, d20Result
+    }, { recipients: [owner.id] });
   });
   return result.then(async (res) => { await steps; return res; });
 }
@@ -650,12 +653,16 @@ Hooks.once("ready", () => {
   Hooks.on("renderChatMessageHTML", (message, html) => injectLuckHistory(message, html));
   Hooks.on("dnd5e.renderChatMessage", (message, html) => injectLuckHistory(message, html));
 
+  // Midi (14.6.0 to 14.7.4, read from its source) calls the workflow hooks below only on
+  // the client running that step: whoever made the roll. No other client can prompt in
+  // its place, and none hears of it, so whichever client gets the hook asks. The
+  // workflow doesn't say who that is (it has no userId).
+
   // ── Missed attacks ─────────────────────────────────────────────────────────
   // hitsChecked fires after Midi's checkHits() and before it displays the hits
   // and final attack roll, so a reroll here is rendered and judged by Midi.
   Hooks.on("midi-qol.hitsChecked", async (workflow) => {
     try {
-      if (!isWorkflowResponder(workflow)) return;
       const actor   = workflow?.actor;
       const hasLuck = isLuckDiceEnabled() && actorHasLuckDice(actor);
       const hasInsp = isInspirationEnabled() && actorHasInspiration(actor);
@@ -686,7 +693,6 @@ Hooks.once("ready", () => {
   Hooks.on("midi-qol.preDamageRoll", async (workflow) => {
     try {
       if (!isLuckDiceEnabled() || !actorHasLuckDice(workflow?.actor)) return;
-      if (!isWorkflowResponder(workflow)) return;
       await promptLuckOnDamage(workflow);
     } catch (err) {
       console.error(`[${MODULE_ID}] preDamageRoll error:`, err);
@@ -699,7 +705,6 @@ Hooks.once("ready", () => {
   // rendered, excluded from effects, and given save damage by Midi itself.
   Hooks.on("midi-qol.postCheckSaves", async (workflow) => {
     try {
-      if (!isWorkflowResponder(workflow)) return;
       const luckOn = isLuckDiceEnabled();
       const inspOn = isInspirationEnabled();
       if (!luckOn && !inspOn) return;
@@ -742,7 +747,7 @@ Hooks.once("ready", () => {
         const activeOwner = game.users.find(u => !u.isGM && u.active && actor.testUserPermission(u, "OWNER"));
         const result = (!activeOwner || activeOwner.id === game.user.id)
           ? await runMidiSavePrompt(actor, rollTotal, dc, formula, d20Result, null, "", saveRoll, report)
-          : await requestMidiSaveFromPlayer(actor, rollTotal, dc, formula, d20Result, null, "", report);
+          : await requestMidiSaveFromPlayer(activeOwner, workflow.chatCard?.id ?? null, actor, rollTotal, dc, formula, d20Result, report);
 
         console.log(`[${MODULE_ID}] postCheckSaves: ${actor.name} result=${JSON.stringify(result)}`);
         const passed = !!(result?.passed && result.finalTotal >= dc);
@@ -760,7 +765,7 @@ Hooks.once("ready", () => {
   Hooks.on("midi-qol.RollComplete", async (workflow) => {
     try {
       const key = getWorkflowKey(workflow);
-      if (isLuckDiceEnabled() && actorHasLuckDice(workflow?.actor) && isWorkflowResponder(workflow)) {
+      if (isLuckDiceEnabled() && actorHasLuckDice(workflow?.actor)) {
         const kind   = workflow?.workflowType ?? workflow?.item?.system?.actionType ?? workflow?.type;
         const failed = workflow?.failed === true || workflow?.isFailed === true || workflow?.success === false;
         debug(`RollComplete: kind=${kind} failed=${failed}`);

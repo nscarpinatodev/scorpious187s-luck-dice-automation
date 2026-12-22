@@ -33,8 +33,8 @@ import { applyActivityEffects, applyUseEffects } from "./effects.mjs";
 import { isPrivateGMCard, shareWithTargets } from "./outcome.mjs";
 import { rayCount, fireRays } from "./projectiles.mjs";
 import { claimRiderUse } from "./riders.mjs";
-import { recordLingeringArea, tagLingeringArea, onTurnChange, onTokenMoved, onRegionChanged, isTriggerClient } from "./lingering.mjs";
-import { onEffectCreated, onTurnEndRepeatSaves } from "./repeat-saves.mjs";
+import { recordLingeringArea, tagLingeringArea, onTurnChange, onTokenMoved, onRegionChanged, isTriggerClient, turnBegins } from "./lingering.mjs";
+import { onEffectCreated, onTurnEndRepeatSaves, onDamageAppliedRepeat, repeatOnDamageGM } from "./repeat-saves.mjs";
 import { answerReaction, pendingReactions, extendReaction, onTurnStartReaction, onCombatEndedReactions } from "./reactions.mjs";
 import { onPreRollAttack, onPreRollDamage, onPreRollDamageFeats, onRenderAttackDialog, consumeAttackMarks, consumeRollMarks, consumeAttackMarkGM } from "./advantage.mjs";
 import { onPreRollSave, onPreRollCheck, onRenderSaveDialog, installAutoFail } from "./save-rules.mjs";
@@ -52,9 +52,10 @@ import { mageSlayerOnCast } from "./opportunity.mjs";
 import { rollExtras, markBoostTargets, markBardicGM, consumeBoostGM, endBoostSpellGM } from "./boosts.mjs";
 import { onPreRollAttackInvocations, onPreRollDamageInvocations, onDamageAppliedGift, onTurnStartCloak, onMaddeningHexUsed } from "./invocations.mjs";
 import { onPreUseMetamagic, onRenderUsageDialog, onMetamagicUsed, onPreRollDamageMetamagic, onPreRollConcentrationMetamagic } from "./metamagic.mjs";
-import { noResults, rollGMSaves, rollPlayerSave, onActivityUsed } from "./saves.mjs";
-import { LDA, MODULE_ID, getPrivateRollOutcome, pendingLuckDamage, pendingAttacks, socket, pendingLuckChecks, pendingSaveRequests, trackPending, setSocket, isLike } from "./shared.mjs";
-import { needsConfirmation, needsAttackConfirmation } from "./targeting.mjs";
+import { rollGMSaves, rollPlayerSave, onActivityUsed } from "./saves.mjs";
+import { LDA, MODULE_ID, getPrivateRollOutcome, pendingLuckDamage, pendingAttacks, socket, pendingLuckChecks, pendingSaveRequests, trackPending, setSocket, isLike, answeredBy } from "./shared.mjs";
+import { permitted } from "./senders.mjs";
+import { needsConfirmation, needsAttackConfirmation, confirmUseTargets } from "./targeting.mjs";
 
 // ── Hooks ─────────────────────────────────────────────────────────────────────
 
@@ -87,65 +88,57 @@ Hooks.once("ready", () => {
   // Socket work between clients, via scorpious187s-lib's router. "gm" handlers run
   // on the primary active GM only, so nothing is rolled or applied twice; "any"
   // handlers run everywhere and act only on messages addressed to this user.
-  const reply = (payload, results) => socket?.emit("saveResults", { to: payload.from, requestId: payload.requestId, results });
+  // `senderId` is who really sent the message (the server says); nothing in the payload is proof of that.
+  const failed = (type) => (err) => { console.error(`[${MODULE_ID}] ${type} error:`, err); return null; };
+  // A request made of the GM: carried out only as far as the sender may ask for it (senders.mjs).
+  const request = (type, run) => (payload, senderId) => permitted(type, payload, senderId)
+    .then(allowed => allowed ? run(allowed) : null).catch(failed(type));
+  // The answer to a question, back to whoever really asked it.
+  const sendSaves = (to, payload, results) => socket?.emit("saveResults", { to, requestId: payload?.requestId, results: results ?? [] });
+  const sendReaction = (to, payload, result) => socket?.emit("reactionResult", { to, requestId: payload?.requestId, result: result ?? null });
+  const answer = (payload, senderId) => answerReaction({ ...payload, from: senderId }); // `from`: who to tell it's on its way
+  // An answer to a question this client asked: only from who was asked.
+  const pendingFor = (map, payload, senderId) => {
+    if (payload?.to !== game.user.id) return null;
+    const pending = map.get(payload.requestId);
+    return pending && answeredBy(pending.asked, senderId) ? pending : null;
+  };
   setSocket(game.modules.get("scorpious187s-lib")?.api?.utils?.makeSocketRouter?.(MODULE_ID, {
     gm: {
-      applyDamage: (payload) => applyCardDamage(payload)
-        .catch(err => console.error(`[${MODULE_ID}] applyDamage error:`, err)),
-      applyEffects: (payload) => applyActivityEffects(payload)
-        .catch(err => console.error(`[${MODULE_ID}] applyEffects error:`, err)),
-      deleteConcentrationPrompt: (payload) => deleteConcentrationPrompt(payload)
-        .catch(err => console.error(`[${MODULE_ID}] deleteConcentrationPrompt error:`, err)),
-      tagLingeringArea: (payload) => tagLingeringArea(payload)
-        .catch(err => console.error(`[${MODULE_ID}] tagLingeringArea error:`, err)),
-      buildWalls: (payload) => buildWallsGM(payload)
-        .catch(err => console.error(`[${MODULE_ID}] buildWalls error:`, err)),
-      retaliate: (payload) => retaliateGM(payload)
-        .catch(err => console.error(`[${MODULE_ID}] retaliate error:`, err)),
-      tagArea: (payload) => tagAreaGM(payload)
-        .catch(err => console.error(`[${MODULE_ID}] tagArea error:`, err)),
-      clearArea: (payload) => clearAreaGM(payload)
-        .catch(err => console.error(`[${MODULE_ID}] clearArea error:`, err)),
-      applyMastery: (payload) => applyMasteryGM(payload)
-        .catch(err => console.error(`[${MODULE_ID}] applyMastery error:`, err)),
-      consumeAttackMark: (payload) => consumeAttackMarkGM(payload)
-        .catch(err => console.error(`[${MODULE_ID}] consumeAttackMark error:`, err)),
-      markBardic: (payload) => markBardicGM(payload)
-        .catch(err => console.error(`[${MODULE_ID}] markBardic error:`, err)),
-      consumeBoost: (payload) => consumeBoostGM(payload)
-        .catch(err => console.error(`[${MODULE_ID}] consumeBoost error:`, err)),
-      endBoostSpell: (payload) => endBoostSpellGM(payload)
-        .catch(err => console.error(`[${MODULE_ID}] endBoostSpell error:`, err)),
-      offerReactionGM: (payload) => answerReaction(payload)
-        .then(result => socket?.emit("reactionResult", { to: payload.from, requestId: payload.requestId, result }),
-          err => { console.error(`[${MODULE_ID}] offerReaction error:`, err); socket?.emit("reactionResult", { to: payload.from, requestId: payload.requestId, result: null }); }),
-      rollGMSaves: (payload) => rollGMSaves(payload)
-        .then(results => reply(payload, results), err => { console.error(`[${MODULE_ID}] rollGMSaves error:`, err); reply(payload, noResults(payload.targets)); })
+      applyDamage: request("applyDamage", applyCardDamage),
+      applyEffects: request("applyEffects", applyActivityEffects),
+      deleteConcentrationPrompt: request("deleteConcentrationPrompt", deleteConcentrationPrompt),
+      tagLingeringArea: request("tagLingeringArea", tagLingeringArea),
+      buildWalls: request("buildWalls", buildWallsGM),
+      retaliate: request("retaliate", retaliateGM),
+      tagArea: request("tagArea", tagAreaGM),
+      clearArea: request("clearArea", clearAreaGM),
+      applyMastery: request("applyMastery", applyMasteryGM),
+      consumeAttackMark: request("consumeAttackMark", consumeAttackMarkGM),
+      markBardic: request("markBardic", markBardicGM),
+      consumeBoost: request("consumeBoost", consumeBoostGM),
+      endBoostSpell: request("endBoostSpell", endBoostSpellGM),
+      repeatOnDamage: request("repeatOnDamage", repeatOnDamageGM),
+      // These two are waited on, so a request turned down is answered too: nothing chosen, nothing rolled.
+      offerReactionGM: (payload, senderId) => request("offerReactionGM", (allowed) => answer(allowed, senderId))(payload, senderId)
+        .then(result => sendReaction(senderId, payload, result)),
+      rollGMSaves: (payload, senderId) => request("rollGMSaves", rollGMSaves)(payload, senderId)
+        .then(results => sendSaves(senderId, payload, results))
     },
     any: {
-      rollPlayerSave: (payload) => {
+      rollPlayerSave: (payload, senderId) => {
         if (payload?.to !== game.user.id) return;
-        rollPlayerSave(payload)
-          .then(results => reply(payload, results), err => { console.error(`[${MODULE_ID}] rollPlayerSave error:`, err); reply(payload, noResults(payload.targets)); });
+        rollPlayerSave(payload).catch(failed("rollPlayerSave")).then(results => sendSaves(senderId, payload, results));
       },
-      saveResults: (payload) => {
+      saveResults: (payload, senderId) => pendingFor(pendingSaveRequests, payload, senderId)?.finish(payload.results),
+      offerReaction: (payload, senderId) => {
         if (payload?.to !== game.user.id) return;
-        pendingSaveRequests.get(payload.requestId)?.(payload.results ?? []);
+        answer(payload, senderId).catch(failed("offerReaction")).then(result => sendReaction(senderId, payload, result));
       },
-      offerReaction: (payload) => {
-        if (payload?.to !== game.user.id) return;
-        answerReaction(payload)
-          .then(result => socket?.emit("reactionResult", { to: payload.from, requestId: payload.requestId, result }),
-            err => { console.error(`[${MODULE_ID}] offerReaction error:`, err); socket?.emit("reactionResult", { to: payload.from, requestId: payload.requestId, result: null }); });
-      },
-      reactionResult: (payload) => {
-        if (payload?.to !== game.user.id) return;
-        pendingReactions.get(payload.requestId)?.(payload.result ?? null);
-      },
+      reactionResult: (payload, senderId) => pendingFor(pendingReactions, payload, senderId)?.finish(payload.result ?? null),
       // The creature asked has chosen and is still working on it (a spell's window, a Counterspell): wait longer.
-      reactionBusy: (payload) => {
-        if (payload?.to !== game.user.id) return;
-        extendReaction(payload.requestId);
+      reactionBusy: (payload, senderId) => {
+        if (pendingFor(pendingReactions, payload, senderId)) extendReaction(payload.requestId);
       }
     }
   }) ?? null);
@@ -201,13 +194,22 @@ Hooks.once("ready", () => {
     onTurnStartReaction(combat, current).catch(err => console.error(`[${MODULE_ID}] reaction back:`, err)));
   Hooks.on("deleteCombat", (combat) =>
     onCombatEndedReactions(combat).catch(err => console.error(`[${MODULE_ID}] reactions back:`, err)));
-  // The turn that ended: Disengaged ends. The turn that starts: its summary, then a dying character's death save.
+  // The turn that ended: Disengaged ends. The turn that starts: its summary, then a dying character's death save, and
+  // what else happens at its start — once, though the GM goes back a turn or comes to it again.
   Hooks.on("combatTurnChange", (combat, prior, current) => {
+    const begins = turnBegins(combat, prior, current);
     onTurnEndDisengage(combat, prior).catch(err => console.error(`[${MODULE_ID}] disengage:`, err));
     onTurnStartSummary(combat, current)
       .catch(err => console.error(`[${MODULE_ID}] turn summary:`, err))
-      .then(() => onTurnStartDeathSave(combat, current))
+      .then(() => begins ? onTurnStartDeathSave(combat, current) : null)
       .catch(err => console.error(`[${MODULE_ID}] death save:`, err));
+    if (!begins) return;
+    onTurnStartCloak(combat, current).catch(err => console.error(`[${MODULE_ID}] cloak of flies:`, err));
+    onTurnStartSearing(combat, current, { isTrigger: isTriggerClient }).catch(err => console.error(`[${MODULE_ID}] searing smite:`, err))
+      .then(() => onTurnStartRegeneration(combat, current, { isTrigger: isTriggerClient }))
+      .catch(err => console.error(`[${MODULE_ID}] regeneration:`, err))
+      .then(() => onTurnStartPersistent(combat, current, { isTrigger: isTriggerClient }))
+      .catch(err => console.error(`[${MODULE_ID}] persistent damage:`, err));
   });
   Hooks.on("updateActor", (actor, changes) =>
     onActorUpdatedAgathys(actor, changes).catch(err => console.error(`[${MODULE_ID}] armor of agathys:`, err)));
@@ -219,30 +221,26 @@ Hooks.once("ready", () => {
   Hooks.on("dnd5e.preApplyDamage", onPreApplyDamageMageSlayer); // Mage Slayer: the concentration save to come has Disadvantage; never cancels
   Hooks.on("dnd5e.applyDamage", (actor) => onDamageAppliedMonsters(actor).catch(err => console.error(`[${MODULE_ID}] undead fortitude:`, err)));
   Hooks.on("dnd5e.applyDamage", (actor) => onDamageAppliedDeath(actor).catch(err => console.error(`[${MODULE_ID}] death:`, err)));
+  Hooks.on("dnd5e.applyDamage", (actor, amount, options) =>
+    onDamageAppliedRepeat(actor, amount, options).catch(err => console.error(`[${MODULE_ID}] repeat saves:`, err))); // Dominate Person, Hideous Laughter
   // Relentless Rage first: a barbarian back on its feet doesn't need Gift of the Protectors.
   Hooks.on("dnd5e.applyDamage", (actor) => onDamageAppliedRelentless(actor)
     .catch(err => console.error(`[${MODULE_ID}] relentless rage:`, err))
     .then(() => onDamageAppliedGift(actor))
     .catch(err => console.error(`[${MODULE_ID}] gift of the protectors:`, err)));
   Hooks.on("dnd5e.restCompleted", (actor) => onRestRelentless(actor).catch(err => console.error(`[${MODULE_ID}] relentless rage:`, err)));
-  Hooks.on("combatTurnChange", (combat, prior, current) =>
-    onTurnStartCloak(combat, current).catch(err => console.error(`[${MODULE_ID}] cloak of flies:`, err)));
-  Hooks.on("combatTurnChange", (combat, prior, current) =>
-    onTurnStartSearing(combat, current, { isTrigger: isTriggerClient }).catch(err => console.error(`[${MODULE_ID}] searing smite:`, err))
-      .then(() => onTurnStartRegeneration(combat, current, { isTrigger: isTriggerClient }))
-      .catch(err => console.error(`[${MODULE_ID}] regeneration:`, err))
-      .then(() => onTurnStartPersistent(combat, current, { isTrigger: isTriggerClient }))
-      .catch(err => console.error(`[${MODULE_ID}] persistent damage:`, err)));
   Hooks.on("dnd5e.postRollDeathSave", onPostRollDeathSave);
   Hooks.on("preDeleteRegion", onPreDeleteRegion); // returns false only to keep a lingering area or a wall spell's
   Hooks.on("deleteRegion", (region) => onRegionDeletedWalls(region).catch(err => console.error(`[${MODULE_ID}] wall spells:`, err)));
   // dnd5e doesn't remove a concentration spell's area when concentration ends; the module does.
   Hooks.on("deleteActiveEffect", (effect) => onConcentrationEnded(effect).catch(err => console.error(`[${MODULE_ID}] concentration areas:`, err)));
-  Hooks.on("combatTurnChange", (combat, prior, current) =>
+  Hooks.on("combatTurnChange", (combat, prior, current) => {
+    const ended = { ...prior }; // Foundry reuses the object for the next turn change, which may come before the areas' saves are in
     onTurnChange(combat, prior, current)
       .catch(err => console.error(`[${MODULE_ID}] lingering turn:`, err))
-      .then(() => onTurnEndRepeatSaves(combat, prior))
-      .catch(err => console.error(`[${MODULE_ID}] repeat saves:`, err)));
+      .then(() => onTurnEndRepeatSaves(combat, ended, current))
+      .catch(err => console.error(`[${MODULE_ID}] repeat saves:`, err));
+  });
   Hooks.on("createActiveEffect", (effect) =>
     onEffectCreated(effect).catch(err => console.error(`[${MODULE_ID}] repeat saves:`, err)));
   // The Persistent Damage status turned on from the token HUD: ask what it deals.
@@ -289,12 +287,13 @@ Hooks.once("ready", () => {
     mageSlayerOnCast(activity).catch(err => console.error(`[${MODULE_ID}] mage slayer:`, err)); // 2014: a reaction attack at the caster
     recordAgathys(activity, usageConfig).catch(err => console.error(`[${MODULE_ID}] armor of agathys:`, err));
     markBoostTargets(activity, results).catch(err => console.error(`[${MODULE_ID}] roll boosts:`, err));
-    applyUseEffects(activity, results).catch(err => console.error(`[${MODULE_ID}] effects on use:`, err)); // Mage Armor, Bless, Rage: no roll to hang them on
+    let confirmed = null; // the target confirmation asked for this use's roll, shared with its effect
     const followUp = usageConfig?.subsequentActions !== false;
     if (isLike(activity, "heal") || isLike(activity, "damage")) {
       if (followUp && autoRolledEnabled(activity) && needsConfirmation(activity, results)) {
         usageConfig.subsequentActions = false; // rolled once the targets are confirmed
-        confirmAndRoll(activity, usageConfig, results).catch(err => console.error(`[${MODULE_ID}] target confirmation:`, err));
+        confirmed = confirmUseTargets(activity, results);
+        confirmAndRoll(activity, usageConfig, results, confirmed).catch(err => console.error(`[${MODULE_ID}] target confirmation:`, err));
       } else targetAutoRolledArea(activity, results); // dnd5e rolls next
     } else if (isLike(activity, "attack")) {
       const rays = followUp ? rayCount(activity, results?.message) : null;
@@ -306,5 +305,6 @@ Hooks.once("ready", () => {
         confirmAndRoll(activity, usageConfig, results).catch(err => console.error(`[${MODULE_ID}] target confirmation:`, err));
       }
     } else onActivityUsed(activity, usageConfig, results);
+    applyUseEffects(activity, results, confirmed).catch(err => console.error(`[${MODULE_ID}] effects on use:`, err)); // Mage Armor, Bless, Rage: no roll to hang them on
   });
 });

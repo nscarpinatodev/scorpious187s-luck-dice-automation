@@ -8,7 +8,7 @@
 //                      fire damage and makes a Constitution save, the spell ending on a success
 //                      (onTurnStartSearing, with the save automation in Full);
 //   Thunderous Smite — a Strength save, or pushed 10 ft away and Prone;
-//   Wrathful Smite   — a Wisdom save, or Frightened (its effect; repeat saves end it as usual);
+//   Wrathful Smite   — a Wisdom save, or Frightened (its effect; repeat-saves.mjs repeats the save each turn);
 //   Shining Smite    — "Shining" (its effect): it can't be Invisible, and attack rolls against it have
 //                      Advantage (advantage.mjs reads it).
 // The saves go through the save automation (Luck Dice, Legendary Resistance). 2014 Branding Smite, cast before
@@ -58,7 +58,7 @@ export async function smiteAfter(choice, { activity, hits }) {
       if (!result || result.passed) continue;
       const targetDoc = t.token ? await fromUuid(t.token) : null;
       const dest = attackerDoc && targetDoc ? pushDestination(attackerDoc, targetDoc, 10) : null;
-      if (dest) await applyMasteryChange({ kind: "push", token: t.token, actor: t.actor, x: dest.x, y: dest.y });
+      if (dest) await applyMasteryChange({ kind: "push", token: t.token, actor: t.actor, source: activity?.actor?.uuid, x: dest.x, y: dest.y });
       notes.push(`${t.name} pushed 10 ft`);
     }
   }

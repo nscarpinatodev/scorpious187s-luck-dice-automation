@@ -47,7 +47,7 @@ export async function applyMirrorImage(message, activity) {
       const d6 = await rollDice(`${count}d6`);
       const faces = d6.dice?.[0]?.results?.length ? d6.dice[0].results.map(r => r.result) : [Number(d6.total)];
       if (faces.some(f => f >= 3)) {
-        await removeMark(duplicates[0].uuid);
+        await removeMark(duplicates[0].uuid, message);
         t.ac = null; changed = true;
         notes.push(`${t.name}: a duplicate was hit instead (d6: ${faces.join(", ")}) — ${count - 1} left`);
       } else notes.push(`${t.name}: no duplicate took it (d6: ${faces.join(", ")})`);
@@ -58,7 +58,7 @@ export async function applyMirrorImage(message, activity) {
       const dupAC = 10 + (Number(actor.system?.abilities?.dex?.mod ?? 0) || 0);
       t.ac = null; changed = true;
       if (hits(dupAC)) {
-        await removeMark(duplicates[0].uuid);
+        await removeMark(duplicates[0].uuid, message);
         notes.push(`${t.name}: the attack hit a duplicate (d20 ${d20.total}; AC ${dupAC}), destroying it — ${count - 1} left`);
       } else notes.push(`${t.name}: the attack went at a duplicate (d20 ${d20.total}) and missed it (AC ${dupAC})`);
     }

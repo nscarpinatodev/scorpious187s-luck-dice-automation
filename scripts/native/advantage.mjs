@@ -689,27 +689,27 @@ export function onRenderAttackDialog(app, element) {
 
 /** After the attack: use up marks spent on it (Guiding Bolt). The GM removes what the attacker can't. */
 export async function consumeAttackMarks(message) {
-  return consumeMarks(message?.getFlag?.(MODULE_ID, ATTACK_REASONS_FLAG)?.consume);
+  return consumeMarks(message?.getFlag?.(MODULE_ID, ATTACK_REASONS_FLAG)?.consume, message);
 }
 
 /** After a save or check: use up marks spent on it (Silvery Barbs' advantage). */
 export async function consumeRollMarks(message) {
-  return consumeMarks(message?.getFlag?.(MODULE_ID, SAVE_REASONS_FLAG)?.consume);
+  return consumeMarks(message?.getFlag?.(MODULE_ID, SAVE_REASONS_FLAG)?.consume, message);
 }
 
-/** Remove one of the module's marks (or a Mirror Image duplicate): as its owner, else through the primary GM. */
-export const removeMark = (uuid) => consumeMarks([uuid]);
+/** Remove one of the module's marks (or a Mirror Image duplicate): as its owner, else through the primary GM — given the attack card that used it up. */
+export const removeMark = (uuid, message = null) => consumeMarks([uuid], message);
 
 // Marks being removed on this client: a roll can fire two post-roll hooks (a concentration save).
 const consuming = new Set();
-async function consumeMarks(uuids = []) {
+async function consumeMarks(uuids = [], message = null) {
   for (const uuid of uuids ?? []) {
     if (consuming.has(uuid)) continue;
     consuming.add(uuid);
     try {
       const effect = await fromUuid(uuid);
       if (!effect) continue;
-      if (!effect.isOwner) socket?.emit("consumeAttackMark", { uuid });
+      if (!effect.isOwner) socket?.emit("consumeAttackMark", { uuid, messageId: message?.id ?? null });
       // Staggered stays (it still stops opportunity attacks): only its save disadvantage is spent.
       else if (isStaggered(effect)) await effect.setFlag(MODULE_ID, STAGGER_USED, true).catch(() => null);
       else await effect.delete().catch(() => null); // already gone

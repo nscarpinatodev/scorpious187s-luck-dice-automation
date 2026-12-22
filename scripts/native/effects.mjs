@@ -5,6 +5,8 @@ import { isPrivateGMCard, playerTargets, recordOutcome, outcomeTitle } from "./o
 import { doubledDuration, METAMAGIC_FLAG } from "./metamagic.mjs";
 import { rulesOf } from "./advantage.mjs";
 import { auraOfCourage } from "./features.mjs";
+import { stageApplies } from "./repeat-rules.mjs";
+import { needsConfirmation, confirmUseTargets } from "./targeting.mjs";
 import { MODULE_ID, getPrivateRollOutcome, isEffectAutomationEnabled, isSaveRulesEnabled, socket, getPrimaryGM, resolveTarget, APPLIED_EFFECTS_FLAG, antimagicStops, isLike, STOCK_EFFECTS } from "./shared.mjs";
 
 // ── Effect automation ─────────────────────────────────────────────────────────
@@ -145,7 +147,8 @@ async function applyEffectsNow({ usageId, targets }) {
 //   • with nobody targeted, to the user when the range is Self or Touch (Mage Armor on yourself) — and to no one
 //     for anything with a longer reach (an untargeted Hex doesn't curse its caster).
 // Only when the activity lists exactly one effect: several are a choice (Enhance Ability's, Enlarge or Reduce),
-// which stays with the tray. A reaction is only placed on its own user (Shield). Attacks and saves apply theirs on a hit or a failed save, above and below.
+// which stays with the tray. With Confirm Targets, the effect waits for the targets the caster confirms, and goes to
+// no one if they cancel. A reaction is only placed on its own user (Shield). Attacks and saves apply theirs on a hit or a failed save, above and below.
 
 const NO_ROLL_TYPES = ["utility", "heal", "damage"];
 // Used by the module elsewhere, each with its own way of placing the effect.
@@ -164,8 +167,12 @@ export function useEffectAudience(activity) {
   return ["self", "touch"].includes(range) && !area ? "targets-or-self" : "targets";
 }
 
-/** dnd5e.postUseActivity (the user's client): an activity with no attack or save puts its one effect on its creatures. */
-export async function applyUseEffects(activity, results) {
+/**
+ * dnd5e.postUseActivity (the user's client): an activity with no attack or save puts its one effect on its creatures.
+ * `confirmed`: the target confirmation already asked for this use's roll (a promise of its tokens, null when
+ * cancelled), so the caster isn't asked twice.
+ */
+export async function applyUseEffects(activity, results, confirmed = null) {
   if (!isEffectAutomationEnabled() || !activity?.actor?.isOwner) return;
   const audience = useEffectAudience(activity);
   const usage = results?.message;
@@ -177,8 +184,14 @@ export async function applyUseEffects(activity, results) {
   const doc = (token) => token?.document ?? token;
   const me = doc(activity.getUsageToken?.() ?? activity.actor.token ?? activity.actor.getActiveTokens?.()?.[0]) ?? null;
   const self = { actor: activity.actor.uuid, token: me?.uuid ?? null, name: me?.name ?? activity.actor.name };
-  const targeted = [...(game.user?.targets ?? [])].map(doc).filter(t => t?.actor)
-    .map(t => ({ actor: t.actor.uuid, token: t.uuid, name: t.name }));
+  let tokens = [...(game.user?.targets ?? [])].map(doc);
+  if (confirmed) tokens = await confirmed;
+  // Mage Armor with nobody targeted is for its caster: nothing to confirm.
+  else if (audience !== "self" && needsConfirmation(activity, results) && (tokens.length || audience === "targets")) {
+    tokens = await confirmUseTargets(activity, results);
+  }
+  if (!tokens) return; // cancelled
+  const targeted = tokens.filter(t => t?.actor).map(t => ({ actor: t.actor.uuid, token: t.uuid, name: t.name }));
   const list = audience === "self" ? [self] : targeted.length ? targeted : audience === "targets-or-self" ? [self] : [];
   if (!list.length) return;
   await requestApplyEffects(usage, list.map(t => ({ ...t, effectIds: [effects[0].id] })));
@@ -200,13 +213,16 @@ export async function applyHitEffects(attackMessage, activity) {
 /**
  * Whether a save activity's effect goes to a creature that passed (or failed) its save: on a failure every
  * effect, on a success the ones marked "apply on a successful save". 2024 Stunning Strike (monk.mjs): Stunned
- * on a failure, the rest (Slowed) on a success — dnd5e's data marks both for a failure.
+ * on a failure, the rest (Slowed) on a success — dnd5e's data marks both for a failure. `margin`: how much a failed
+ * save failed by.
  */
-export function saveEffectApplies(activity, effect, passed) {
+export function saveEffectApplies(activity, effect, passed, margin = null) {
   if (activity?.item?.system?.identifier === "stunning-strike" && rulesOf(activity.item) !== "2014") {
     return effect.statuses?.has?.("stunned") ? !passed : passed;
   }
-  return !passed || (activity?.effects ?? []).some(profile => profile.onSave && profile._id === effect.id);
+  // The second of two stages waits for the second failed save (repeat-rules.mjs).
+  if (!passed) return stageApplies(activity, effect, margin);
+  return (activity?.effects ?? []).some(profile => profile.onSave && profile._id === effect.id);
 }
 
 /**
@@ -221,7 +237,8 @@ export async function applySaveEffects(activity, usage, targets, outcome) {
   const list = targets.map(target => {
     const result = outcome.get(target.token);
     if (!result) return null;
-    const effectIds = effects.filter(e => saveEffectApplies(activity, e, !!result.passed)).map(e => e.id);
+    const margin = Number.isFinite(result.total) ? Number(activity.save?.dc?.value) - result.total : null;
+    const effectIds = effects.filter(e => saveEffectApplies(activity, e, !!result.passed, margin)).map(e => e.id);
     return effectIds.length ? { ...target, effectIds } : null;
   }).filter(Boolean);
   await requestApplyEffects(usage, list);

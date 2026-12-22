@@ -37,7 +37,7 @@
 import { askReaction, hasReaction, spendReaction } from "./reactions.mjs";
 import { tokenDistance, cantMakeOpportunityAttacks, rulesOf } from "./advantage.mjs";
 import { isTriggerClient } from "./lingering.mjs";
-import { applyMasteryChange, masteryEffect, MASTERY_FLAG } from "./mastery.mjs";
+import { applyMasteryChange, masteryEffect, MASTERY_FLAG, MARK_CHANGES } from "./mastery.mjs";
 import { MODULE_ID, debug, escapeHTML, promptChoice, isOpportunityAttacksEnabled, resolveTarget, pendingAttacks, hasStockEffect, stockEffectsOf, STOCK_EFFECTS, isLike } from "./shared.mjs";
 
 export const DISENGAGED = "disengaged";
@@ -364,8 +364,7 @@ const REASONS = {
 
 /** Sentinel's Halt: Speed 0 for the rest of the current turn. */
 export function haltEffect(sentinelActor, moverDoc) {
-  const zero = ["walk", "fly", "swim", "climb", "burrow"].map(m => ({ key: `system.attributes.movement.speeds.${m}`, type: "override", value: 0 }));
-  return masteryEffect(HALTED, sentinelActor, moverDoc.uuid, { name: "Halted (Sentinel)", img: "icons/svg/net.svg", expiry: "turnEnd", changes: zero });
+  return masteryEffect(HALTED, sentinelActor, moverDoc.uuid, { name: "Halted (Sentinel)", img: "icons/svg/net.svg", expiry: "turnEnd", changes: MARK_CHANGES[HALTED] });
 }
 
 /**

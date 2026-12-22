@@ -116,7 +116,7 @@ These are the only things you'll see happen without rolling anything yourself.
 - After Cunning Strike's Withdraw, your next move (up to half your Speed) provokes no opportunity attacks.
 - When you use a teleport (Misty Step and the like), the spaces you can land on are highlighted. A spot too far away, on another creature, or (where the spell says so) out of sight is turned down, whether you use dnd5e's Teleport button or an animation module's, and you pick again. *(Teleport Range)*
 - Lingering spell areas, such as Spirit Guardians or Cloud of Daggers, affect creatures as they move into them or take turns in them, following each spell's wording.
-- Repeat saves against a condition are rolled at the end of your turn.
+- Repeat saves against a condition are rolled when it says: usually at the end of your turn, for some when you take damage.
 - Searing Smite burns its target at the start of each of its turns (a Constitution save ends it); monsters with Regeneration heal at the start of theirs, unless they took the damage that stops it; a zombie's Undead Fortitude can keep it standing at 1 HP.
 - A spell or feature with no attack or save puts its effect on when you use it: Mage Armor, Bless, Shield, Rage. It goes to the creatures you have targeted. With nobody targeted, it goes to you if the range is Self or Touch; anything with a longer reach needs a target. One that only affects you (Shield, Rage) always goes to you. Where the spell offers a choice of effects (Enhance Ability, Enlarge/Reduce), pick it from the chat card as before. *(Apply Activity Effects)*
 - Persistent damage (burning, bleeding, acid and the like, set up by your GM) is rolled and applied at the start of each of your turns until the effect is removed. *(Persistent Damage)*
