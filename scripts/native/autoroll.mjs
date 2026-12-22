@@ -5,7 +5,7 @@ import { requestApplyDamage } from "./apply.mjs";
 import { clearAreasForUse } from "./areas.mjs";
 import { projectileCount, assignProjectiles } from "./projectiles.mjs";
 import { MODULE_ID, debug, isHealingAutomationEnabled, isDamageOnlyAutomationEnabled, pendingLuckDamage, isLike } from "./shared.mjs";
-import { tokensInActivityArea, regionsOf, confirmTargets } from "./targeting.mjs";
+import { tokensInActivityArea, confirmTargets, confirmUseTargets } from "./targeting.mjs";
 
 // ── Healing automation ────────────────────────────────────────────────────────
 // The "healingAutomation" setting. dnd5e rolls a healing activity's healing
@@ -81,15 +81,11 @@ export function applyConsumedFlag(activity, results) {
 /**
  * A heal / damage-only use with confirmation: target the area's creatures, have
  * the caster confirm, then roll it the way dnd5e would have. The card records
- * the confirmed targets, and the usual automation applies it.
+ * the confirmed targets, and the usual automation applies it. `confirmed`: the confirmation, when already asked for.
  */
-export async function confirmAndRoll(activity, usageConfig, results) {
+export async function confirmAndRoll(activity, usageConfig, results, confirmed = null) {
   if (isLike(activity, "attack")) return confirmAndAttack(activity, usageConfig, results);
-  const regions = regionsOf(results);
-  if (regions.length && canvas.scene === regions[0].parent) {
-    canvas.tokens?.setTargets(tokensInActivityArea(activity, regions).map(t => t.id), { mode: "replace" });
-  }
-  if (!await confirmTargets(activity)) return;
+  if (!await (confirmed ?? confirmUseTargets(activity, results))) return;
   applyConsumedFlag(activity, results);
   await activity.rollDamage({ event: usageConfig?.event }, {}, { data: { system: { origin: results?.message?.id } } });
 }

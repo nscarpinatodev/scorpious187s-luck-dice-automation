@@ -274,8 +274,13 @@ async function useReaction(item, actor, tokenDoc, { aim } = {}) {
     : await activity.use({ subsequentActions: false }, { configure: false }, {});
   if (!results) return null;
   const usage = results.message;
-  if (REACTIONS[item.system.identifier]?.when === "hit" && (usage?.system?.getEffects?.()?.length || activity.effects?.length)) {
-    await requestApplyEffects(usage, [{ actor: actor.uuid, token: tokenDoc?.uuid ?? null, name: tokenDoc?.name ?? actor.name }]);
+  // Only what raises its own AC: another reaction's effect may be for someone else (Silvery Barbs' advantage). Applied
+  // whether or not Apply Activity Effects is on, since the AC bonus is what was offered.
+  if (REACTIONS[item.system.identifier]?.acBonus && usage) {
+    const effectIds = ((await usage.system?.getEffects?.()) ?? []).filter(e => e?.type !== "enchantment").map(e => e.id);
+    if (effectIds.length) {
+      await requestApplyEffects(usage, [{ actor: actor.uuid, token: tokenDoc?.uuid ?? null, name: tokenDoc?.name ?? actor.name, effectIds }]);
+    }
   }
   return { activity, usage };
 }

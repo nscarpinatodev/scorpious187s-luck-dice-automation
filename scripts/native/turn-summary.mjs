@@ -8,7 +8,7 @@
 // their legendary actions and resistances. Posted by the primary GM's client;
 // nothing is posted for a creature with nothing to report.
 
-import { REPEAT_FLAG } from "./repeat-saves.mjs";
+import { REPEAT_FLAG, repeatEffects } from "./repeat-saves.mjs";
 import { LINGERING_FLAG, isTriggerClient } from "./lingering.mjs";
 import { MODULE_ID, escapeHTML, isTurnSummaryEnabled } from "./shared.mjs";
 
@@ -27,10 +27,13 @@ export function summaryLines(tokenDoc) {
   }
   const concentration = [...(actor.concentration?.effects ?? [])];
   if (concentration.length) lines.push(`<strong>Concentrating:</strong> ${concentration.map(e => escapeHTML(e.name.replace(/^Concentrating:?\s*/i, ""))).join(", ")}`);
-  const repeats = [...(actor.effects ?? [])].filter(e => !e.disabled && e.getFlag?.(MODULE_ID, REPEAT_FLAG));
-  if (repeats.length) {
-    lines.push(`<strong>End of turn:</strong> ${repeats.map(e => { const d = e.getFlag(MODULE_ID, REPEAT_FLAG); return `${escapeHTML(d.name)} — ${escapeHTML(d.ability.toUpperCase())} save DC ${d.dc}`; }).join("; ")}`);
-  }
+  const saves = (trigger) => repeatEffects(actor, trigger).map(e => {
+    const d = e.getFlag(MODULE_ID, REPEAT_FLAG);
+    return `${escapeHTML(d.name)} — ${escapeHTML(d.ability.toUpperCase())} save DC ${d.dc}`;
+  });
+  const atEnd = saves("turn"), onDamage = saves("damage");
+  if (atEnd.length) lines.push(`<strong>End of turn:</strong> ${atEnd.join("; ")}`);
+  if (onDamage.length) lines.push(`<strong>On taking damage:</strong> ${onDamage.join("; ")}`);
   const areas = [...(tokenDoc.parent?.regions ?? [])].filter(r => r.getFlag?.(MODULE_ID, LINGERING_FLAG) && (() => {
     try { return tokenDoc.testInsideRegion(r); } catch { return false; }
   })());

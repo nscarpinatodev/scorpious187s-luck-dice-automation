@@ -126,6 +126,15 @@ export function needsAttackConfirmation(activity, results) {
   return isLike(activity, "attack") && getTargetConfirmation() === "every" && needsConfirmation(activity, results);
 }
 
+/** Confirm a use's targets, its area's creatures targeted first. Resolves with the tokens, or null if cancelled. */
+export async function confirmUseTargets(activity, results) {
+  const regions = regionsOf(results);
+  if (regions.length && canvas.scene === regions[0].parent) {
+    canvas.tokens?.setTargets(tokensInActivityArea(activity, regions).map(t => t.id), { mode: "replace" });
+  }
+  return confirmTargets(activity);
+}
+
 /**
  * The caster's current targets, kept up to date as they target or untarget
  * creatures on the canvas, each removable from the list. Resolves with the

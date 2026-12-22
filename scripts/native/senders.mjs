@@ -185,6 +185,9 @@ const RULES = {
     return owns(sender, bearerOf(mark)) && sourceItem(mark)?.uuid === payload.item ? payload : null;
   },
 
+  /** Saves repeated on taking damage: for one of the sender's creatures (the damage they applied themselves). */
+  repeatOnDamage: async (payload, sender) => owns(sender, await creatureOf(payload.actor)) ? { actor: payload.actor, source: payload.source ?? null } : null,
+
   /** A reaction asked of the GM: only for a creature with no player there to ask (askReaction's own choice). */
   async offerReactionGM(payload) {
     const { actor } = await resolveTarget(payload);

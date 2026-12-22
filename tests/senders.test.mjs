@@ -14,6 +14,7 @@ import { recordLingeringArea } from "../scripts/native/lingering.mjs";
 import { recordWallSpell } from "../scripts/native/walls.mjs";
 import { removeMark } from "../scripts/native/advantage.mjs";
 import { requestSaves } from "../scripts/native/saves.mjs";
+import { onDamageAppliedRepeat, REPEAT_FLAG } from "../scripts/native/repeat-saves.mjs";
 import { askReaction, noteBusy, pendingReactions } from "../scripts/native/reactions.mjs";
 
 const ID = "scorpious187s-luck-dice-automation";
@@ -277,6 +278,22 @@ test("consumeBoost, endBoostSpell: only by an owner of the creature that was mar
   assert.deepEqual([goblin.log, mark.deleted], [[], undefined]);
   await deliver("gm", end, "alice"); await deliver("gm", consume, "alice");
   assert.deepEqual([goblin.log, mark.deleted], [["ended"], true]);
+});
+
+test("repeatOnDamage: only by an owner of the creature that took the damage", async () => {
+  settings.repeatSaves = true;
+  const effect = makeEffect(hero, "dominated");
+  const note = { activity: bow.system.activities.get("attack").uuid, name: "Dominate Person", ability: "wis", dc: 15, when: "damage" };
+  effect.getFlag = (_s, k) => k === REPEAT_FLAG ? note : undefined;
+  await onDamageAppliedRepeat(hero, 5);
+  const message = take();
+  assert.equal(message.type, "repeatOnDamage");
+  await deliver("gm", message, "bob");
+  assert.deepEqual(sent, []);
+  await deliver("gm", message, "alice");
+  const asked = take();                                            // the GM's client asks Hero's player for the save
+  assert.deepEqual([asked.type, asked.payload.to, asked.payload.ability], ["rollPlayerSave", "alice", "wis"]);
+  await deliver("gm", { type: "saveResults", payload: { to: "gm", requestId: asked.payload.requestId, results: [] } }, "alice");
 });
 
 test("deleteConcentrationPrompt: only by an owner of the concentrating creature", async () => {

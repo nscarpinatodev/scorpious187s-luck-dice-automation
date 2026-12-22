@@ -24,7 +24,13 @@ function defender({ items = [], slots = { spell1: { value: 1 } }, type = "charac
   Object.assign(actor, { type, isOwner: true, system: { spells: slots }, testUserPermission: () => false, used: [], statuses: new Set(),
     async toggleStatusEffect(id, { active }) { active ? actor.statuses.add(id) : actor.statuses.delete(id); } });
   actor.items = items.map(identifier => {
-    const activity = { effects: identifier === "shield" ? [{}] : [], async use(config) { actor.used.push([identifier, config]); return { message: { id: `use-${identifier}`, system: { getEffects: () => [{}] } } }; } };
+    const activity = { effects: identifier === "shield" ? [{}] : [], async use(config) { actor.used.push([identifier, config]); return (() => {
+      // As dnd5e's usage card has them: resolved asynchronously.
+      const usage = { id: `use-${identifier}`, flags: {}, system: { getEffects: async () => identifier === "shield" ? [{ id: "shield", name: "Shield", uuid: "Item.shield.ActiveEffect.shield", statuses: new Set() }] : [] },
+        getFlag: (_m, k) => usage.flags[k], async setFlag(_m, k, v) { usage.flags[k] = v; } };
+      env.messages.set(usage.id, usage);
+      return { message: usage };
+    })(); } };
     return { name: identifier, type: identifier === "shield" ? "spell" : "feat", system: { identifier, level: identifier === "shield" ? 1 : 0, activities: new Map([["a", activity]]) } };
   });
   uuids.set(actor.uuid, actor);
@@ -69,6 +75,21 @@ test("Shield: cast through dnd5e, its effect put on the caster, and the hit beco
   assert.equal(message.system.evaluatedTargets[0].isMiss, true);
   assert.deepEqual(message.flags[REACTIONS_FLAG].map(r => r.reaction), ["Shield (+5 AC)"]);
   assert.match(choices.lastContent, /Orc[\s\S]*hit[\s\S]*Greataxe[\s\S]*16 vs AC 15/);
+});
+
+test("Shield's effect really lands on the caster — with Apply Activity Effects off too", async () => {
+  const wizard = defender({ items: ["shield"] });
+  Object.assign(wizard.actor, { effects: [] });
+  wizard.actor.system.traits = { ci: { value: new Set() } };
+  const applied = [], realCreate = document.createElement;
+  document.createElement = (tag) => tag === "effect-application"
+    ? { _applyEffectToActor: async (effect, actor) => { applied.push(`${actor.uuid}:${effect.name}`); return { uuid: `${actor.uuid}.ActiveEffect.x` }; } } : realCreate(tag);
+  try {
+    settings.effectAutomation = false;
+    choices = ["shield"];
+    await offerReactions(attackCard([{ token: wizard.token, ac: 15 }]), attacker);
+    assert.deepEqual(applied, [`${wizard.actor.uuid}:Shield`]);
+  } finally { document.createElement = realCreate; }
 });
 
 test("Uncanny Dodge: noted with a half-damage multiplier for that target", async () => {

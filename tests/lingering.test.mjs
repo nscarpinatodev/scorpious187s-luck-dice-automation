@@ -49,7 +49,7 @@ function region(inside = [], flags = {}) {
 }
 function tagged(s, inside, extra = {}) {
   const trigger = triggerActivity(s.item);
-  return region(inside, { [MODULE_ID]: { [LINGERING_FLAG]: { item: s.item.uuid, activity: trigger.id, rules: s.item.system.source.rules, scaling: 0, usage: null, concentration: null, ...extra } } });
+  return region(inside, { [MODULE_ID]: { [LINGERING_FLAG]: { item: s.item.uuid, spell: s.item.system.identifier, activity: trigger.id, rules: s.item.system.source.rules, scaling: 0, usage: null, concentration: null, ...extra } } });
 }
 const combat = (round, turn, tokenId) => ({ round, turn, tokenId });
 
@@ -66,7 +66,7 @@ test("casting tags the placed area with the spell", async () => {
   const r = region();
   await recordLingeringArea(s.activities.get("cast"), { scaling: 2 }, { templates: [r], message: { id: "use1" }, effects: [{ uuid: "Actor.c.ActiveEffect.conc", system: { type: "concentrating" } }] });
   assert.deepEqual(r.getFlag(MODULE_ID, LINGERING_FLAG), {
-    item: s.item.uuid, activity: "trigger", actor: null, scaling: 2, rules: "2014", usage: "use1", concentration: "Actor.c.ActiveEffect.conc"
+    item: s.item.uuid, spell: "spirit-guardians", activity: "trigger", actor: null, scaling: 2, rules: "2014", usage: "use1", concentration: "Actor.c.ActiveEffect.conc"
   });
   const other = region();
   await recordLingeringArea({ item: { system: { identifier: "fireball" } } }, {}, { templates: [other] });
@@ -173,4 +173,47 @@ test("the setting off: nothing is tagged or triggered", async () => {
   tagged(s, ["a"]);
   await onTurnChange({ id: "c", started: true, scene }, combat(1, 0, "a"), combat(1, 1, "a"));
   assert.equal(runs.length, 0);
+});
+
+test("spells whose own text differs: when each acts", async () => {
+  const goblin = makeToken("g", "Goblin").document;
+  const acts = async (identifier, rules) => {
+    const out = [];
+    for (const kind of ["start", "end", "enter"]) {
+      if (await triggerArea(tagged(spell({ identifier, rules }), ["g"]), goblin, kind, "c:1:0")) out.push(kind);
+    }
+    return out.join("+");
+  };
+  assert.equal(await acts("web", "2024"), "start+enter");
+  assert.equal(await acts("web", "2014"), "start+enter");
+  assert.equal(await acts("stinking-cloud", "2024"), "start");
+  assert.equal(await acts("stinking-cloud", "2014"), "start");
+  for (const id of ["insect-plague", "incendiary-cloud", "wall-of-thorns"]) assert.equal(await acts(id, "2014"), "end+enter", id);
+  for (const id of ["insect-plague", "incendiary-cloud", "wall-of-thorns", "black-tentacles", "moonbeam"]) assert.equal(await acts(id, "2024"), "end+enter", id);
+  assert.equal(await acts("moonbeam", "2014"), "start+enter");
+  // An area tagged by an earlier version, without its spell: the usual timing.
+  const old = tagged(spell({ identifier: "web", rules: "2024" }), ["g"], { spell: undefined });
+  assert.equal(await triggerArea(old, goblin, "end", "c:1:0"), true);
+});
+
+test("2024 Web: entering, then the start of a later turn, each act; it moving onto a creature doesn't", async () => {
+  const web = spell({ identifier: "web", rules: "2024" });
+  const mover = makeToken("m", "Mover").document;
+  makeToken("o", "Other");
+  const r = tagged(web, []);
+  await onRegionChanged(r, { flags: { [MODULE_ID]: {} } });
+  r.inside.push("o");
+  mover.segmentizeRegionMovementPath = () => [];
+  await onTokenMoved(mover, { origin: { x: 1, y: 1 }, passed: { waypoints: [] } });
+  assert.equal(runs.length, 0);
+  assert.equal(await triggerArea(r, mover, "enter", "c:1:0"), true);
+  assert.equal(await triggerArea(r, mover, "enter", "c:1:0"), false);
+  assert.equal(await triggerArea(r, mover, "start", "c:1:0"), true);
+});
+
+test("the SRD's Black Tentacles is tagged like Evard's", async () => {
+  const s = spell({ identifier: "black-tentacles" });
+  const r = region();
+  await recordLingeringArea(s.activities.get("cast"), {}, { templates: [r] });
+  assert.equal(r.getFlag(MODULE_ID, LINGERING_FLAG).spell, "black-tentacles");
 });

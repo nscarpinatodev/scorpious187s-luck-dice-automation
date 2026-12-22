@@ -9,7 +9,9 @@
 // rules (its source: 2014 or 2024):
 //   2014 — a creature starts its turn there, or enters it for the first time on a turn;
 //   2024 — a creature enters it (or the area moves onto it) or ends its turn
-//          there, at most once per turn.
+//          there, at most once per turn;
+//   and the spells that differ from these (AREA_TIMING): 2024 Web and both Stinking Clouds act at the start of a
+//          turn, 2014 Insect Plague, Incendiary Cloud and Wall of Thorns at the end.
 // A trigger runs the spell's save through the save automation setting (request
 // the save; in full mode also roll and apply the damage and effects), or rolls
 // and applies a damage-only area's damage in full mode. The caster is left out of
@@ -27,8 +29,28 @@ export const LINGERING_FLAG = "lingering";
 /** By item identifier. */
 export const LINGERING_SPELLS = new Set([
   "spirit-guardians", "moonbeam", "cloud-of-daggers", "insect-plague", "cloudkill", "sickening-radiance",
-  "incendiary-cloud", "evards-black-tentacles", "stinking-cloud", "web", "blade-barrier", "wall-of-thorns"
+  "incendiary-cloud", "evards-black-tentacles", "black-tentacles", "stinking-cloud", "web", "blade-barrier", "wall-of-thorns"
 ]);
+
+// When an area acts: at which end of a turn (turn), on entering it (enter), on the area moving onto a creature
+// (moves); and whether all of it counts toward once per turn (once), or only entering does.
+const DEFAULT_TIMING = {
+  "2014": { turn: "start", enter: true, moves: false, once: false },
+  "2024": { turn: "end", enter: true, moves: true, once: true }
+};
+const END_2014 = { "2014": { ...DEFAULT_TIMING["2014"], turn: "end" } };
+/** Spells whose own text differs from their rules' usual timing, by identifier and rules. */
+const AREA_TIMING = {
+  "insect-plague": END_2014, "incendiary-cloud": END_2014, "wall-of-thorns": END_2014,
+  "web": { "2024": DEFAULT_TIMING["2014"] },
+  "stinking-cloud": {
+    "2014": { ...DEFAULT_TIMING["2014"], enter: false },
+    "2024": { ...DEFAULT_TIMING["2014"], enter: false }
+  }
+};
+
+/** When a tagged area acts, from its tag. */
+const timingOf = (data) => AREA_TIMING[data?.spell]?.[data?.rules] ?? DEFAULT_TIMING[data?.rules === "2014" ? "2014" : "2024"];
 
 /** "2014" or "2024", from the item's source, else the world's rules version. */
 export function rulesOf(item) {
@@ -58,7 +80,7 @@ export async function recordLingeringArea(activity, usageConfig, results) {
   if (!regions.length || !trigger) return;
   const concentration = (results?.effects ?? []).find(e => e?.system?.type === "concentrating" || e?.statuses?.has?.("concentrating"));
   const data = {
-    item: item.uuid, activity: trigger.id, actor: activity.actor?.uuid ?? null,
+    item: item.uuid, spell: item.system.identifier, activity: trigger.id, actor: activity.actor?.uuid ?? null,
     scaling: Number(usageConfig?.scaling ?? item.flags?.dnd5e?.scaling ?? 0) || 0,
     rules: rulesOf(item), usage: results?.message?.id ?? null, concentration: concentration?.uuid ?? null
   };
@@ -148,10 +170,10 @@ export const lingeringRunner = { run: runAreaTrigger };
 export async function triggerArea(region, tokenDoc, kind, turn = currentTurn()) {
   const data = region?.getFlag?.(MODULE_ID, LINGERING_FLAG);
   if (!data || !tokenDoc?.actor || !stillActive(data)) return false;
-  if (kind === "start" && data.rules !== "2014") return false;
-  if (kind === "end" && data.rules === "2014") return false;
-  // 2024: once per turn for anything. 2014: entering only counts the first time on a turn.
-  const limit = data.rules === "2014" ? (kind === "enter" ? `${region.id}:${tokenDoc.id}:enter` : null) : `${region.id}:${tokenDoc.id}`;
+  const timing = timingOf(data);
+  if (kind === "enter" ? !timing.enter : kind !== timing.turn) return false;
+  // Usually, 2024: once per turn for anything. 2014: entering only counts the first time on a turn.
+  const limit = !timing.once ? (kind === "enter" ? `${region.id}:${tokenDoc.id}:enter` : null) : `${region.id}:${tokenDoc.id}`;
   if (turn && limit && lastTriggered.get(limit) === turn) return false;
 
   const activity = await areaActivity(data);
@@ -201,7 +223,7 @@ export async function onTurnChange(combat, prior, current) {
 
 /**
  * moveToken: the mover entering an area along its path (passing through counts);
- * and, for 2024 spells, areas that moved onto other creatures (an emanation
+ * and, for most 2024 spells, areas that moved onto other creatures (an emanation
  * moving with its caster).
  */
 export async function onTokenMoved(tokenDoc, movement) {
@@ -217,7 +239,7 @@ export async function onTokenMoved(tokenDoc, movement) {
       entered = tokenDoc.segmentizeRegionMovementPath(region, waypoints).some(s => s.type === ENTER);
     } catch { entered = !before.has(tokenDoc.id) && now.has(tokenDoc.id); }
     if (entered) await triggerArea(region, tokenDoc, "enter");
-    if (region.getFlag(MODULE_ID, LINGERING_FLAG)?.rules === "2024") {
+    if (timingOf(region.getFlag(MODULE_ID, LINGERING_FLAG)).moves) {
       for (const id of now) {
         if (id !== tokenDoc.id && !before.has(id)) await triggerArea(region, region.parent.tokens.get(id), "enter");
       }
@@ -237,6 +259,6 @@ export async function onRegionChanged(region, changes) {
   const now = membersOf(region);
   members.set(region.id, now);
   if (!before || changes?.flags?.[MODULE_ID]) return;
-  if (data.rules !== "2024") return;
+  if (!timingOf(data).moves) return;
   for (const id of now) if (!before.has(id)) await triggerArea(region, region.parent.tokens.get(id), "enter");
 }

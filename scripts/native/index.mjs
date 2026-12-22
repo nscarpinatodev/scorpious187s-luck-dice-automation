@@ -34,7 +34,7 @@ import { isPrivateGMCard, shareWithTargets } from "./outcome.mjs";
 import { rayCount, fireRays } from "./projectiles.mjs";
 import { claimRiderUse } from "./riders.mjs";
 import { recordLingeringArea, tagLingeringArea, onTurnChange, onTokenMoved, onRegionChanged, isTriggerClient } from "./lingering.mjs";
-import { onEffectCreated, onTurnEndRepeatSaves } from "./repeat-saves.mjs";
+import { onEffectCreated, onTurnEndRepeatSaves, onDamageAppliedRepeat, repeatOnDamageGM } from "./repeat-saves.mjs";
 import { answerReaction, pendingReactions, extendReaction, onTurnStartReaction, onCombatEndedReactions } from "./reactions.mjs";
 import { onPreRollAttack, onPreRollDamage, onPreRollDamageFeats, onRenderAttackDialog, consumeAttackMarks, consumeRollMarks, consumeAttackMarkGM } from "./advantage.mjs";
 import { onPreRollSave, onPreRollCheck, onRenderSaveDialog, installAutoFail } from "./save-rules.mjs";
@@ -55,7 +55,7 @@ import { onPreUseMetamagic, onRenderUsageDialog, onMetamagicUsed, onPreRollDamag
 import { rollGMSaves, rollPlayerSave, onActivityUsed } from "./saves.mjs";
 import { LDA, MODULE_ID, getPrivateRollOutcome, pendingLuckDamage, pendingAttacks, socket, pendingLuckChecks, pendingSaveRequests, trackPending, setSocket, isLike, answeredBy } from "./shared.mjs";
 import { permitted } from "./senders.mjs";
-import { needsConfirmation, needsAttackConfirmation } from "./targeting.mjs";
+import { needsConfirmation, needsAttackConfirmation, confirmUseTargets } from "./targeting.mjs";
 
 // ── Hooks ─────────────────────────────────────────────────────────────────────
 
@@ -118,6 +118,7 @@ Hooks.once("ready", () => {
       markBardic: request("markBardic", markBardicGM),
       consumeBoost: request("consumeBoost", consumeBoostGM),
       endBoostSpell: request("endBoostSpell", endBoostSpellGM),
+      repeatOnDamage: request("repeatOnDamage", repeatOnDamageGM),
       // These two are waited on, so a request turned down is answered too: nothing chosen, nothing rolled.
       offerReactionGM: (payload, senderId) => request("offerReactionGM", (allowed) => answer(allowed, senderId))(payload, senderId)
         .then(result => sendReaction(senderId, payload, result)),
@@ -211,6 +212,8 @@ Hooks.once("ready", () => {
   Hooks.on("dnd5e.preApplyDamage", onPreApplyDamageMageSlayer); // Mage Slayer: the concentration save to come has Disadvantage; never cancels
   Hooks.on("dnd5e.applyDamage", (actor) => onDamageAppliedMonsters(actor).catch(err => console.error(`[${MODULE_ID}] undead fortitude:`, err)));
   Hooks.on("dnd5e.applyDamage", (actor) => onDamageAppliedDeath(actor).catch(err => console.error(`[${MODULE_ID}] death:`, err)));
+  Hooks.on("dnd5e.applyDamage", (actor, amount, options) =>
+    onDamageAppliedRepeat(actor, amount, options).catch(err => console.error(`[${MODULE_ID}] repeat saves:`, err))); // Dominate Person, Hideous Laughter
   // Relentless Rage first: a barbarian back on its feet doesn't need Gift of the Protectors.
   Hooks.on("dnd5e.applyDamage", (actor) => onDamageAppliedRelentless(actor)
     .catch(err => console.error(`[${MODULE_ID}] relentless rage:`, err))
@@ -281,12 +284,13 @@ Hooks.once("ready", () => {
     mageSlayerOnCast(activity).catch(err => console.error(`[${MODULE_ID}] mage slayer:`, err)); // 2014: a reaction attack at the caster
     recordAgathys(activity, usageConfig).catch(err => console.error(`[${MODULE_ID}] armor of agathys:`, err));
     markBoostTargets(activity, results).catch(err => console.error(`[${MODULE_ID}] roll boosts:`, err));
-    applyUseEffects(activity, results).catch(err => console.error(`[${MODULE_ID}] effects on use:`, err)); // Mage Armor, Bless, Rage: no roll to hang them on
+    let confirmed = null; // the target confirmation asked for this use's roll, shared with its effect
     const followUp = usageConfig?.subsequentActions !== false;
     if (isLike(activity, "heal") || isLike(activity, "damage")) {
       if (followUp && autoRolledEnabled(activity) && needsConfirmation(activity, results)) {
         usageConfig.subsequentActions = false; // rolled once the targets are confirmed
-        confirmAndRoll(activity, usageConfig, results).catch(err => console.error(`[${MODULE_ID}] target confirmation:`, err));
+        confirmed = confirmUseTargets(activity, results);
+        confirmAndRoll(activity, usageConfig, results, confirmed).catch(err => console.error(`[${MODULE_ID}] target confirmation:`, err));
       } else targetAutoRolledArea(activity, results); // dnd5e rolls next
     } else if (isLike(activity, "attack")) {
       const rays = followUp ? rayCount(activity, results?.message) : null;
@@ -298,5 +302,6 @@ Hooks.once("ready", () => {
         confirmAndRoll(activity, usageConfig, results).catch(err => console.error(`[${MODULE_ID}] target confirmation:`, err));
       }
     } else onActivityUsed(activity, usageConfig, results);
+    applyUseEffects(activity, results, confirmed).catch(err => console.error(`[${MODULE_ID}] effects on use:`, err)); // Mage Armor, Bless, Rage: no roll to hang them on
   });
 });

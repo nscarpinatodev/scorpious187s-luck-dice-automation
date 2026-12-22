@@ -787,7 +787,7 @@ Hooks.once("init", () => {
     "onto a damage card and applied, with resistances as usual, until the effect is removed.");
   nativeToggle("turnSummary", "Start-of-Turn Summary",
     "When a creature's turn starts in combat, whisper its owners a summary: effects and their durations, concentration, saves " +
-    "due at the end of the turn, lingering areas it's in, death saves, legendary actions and resistances.");
+    "due at the end of the turn or on taking damage, lingering areas it's in, death saves, legendary actions and resistances.");
 
   game.settings.register(MODULE_ID, "skipAttackDialog", {
     name: "Roll Attacks Without the Roll Window",
@@ -842,9 +842,10 @@ Hooks.once("init", () => {
     name: "Apply Activity Effects",
     hint: "Apply an activity's effects (e.g. Hold Person's Paralyzed) to the targets an attack hits, and to the " +
           "targets that fail its save — and, for effects marked to apply on a successful save, to those who pass. " +
-          "Save results come from Save Automation, which must be set to Full. An activity with no attack or save " +
+          "Save results come from Save Automation, which must be set to Full. Of two stages (Paralyzing Breath: Incapacitated, " +
+          "then Paralyzed), a failed save applies the first; Repeat Saves handles the second. An activity with no attack or save " +
           "and a single effect (Mage Armor, Bless, Shield, Rage) applies it when used: to its user if it only affects " +
-          "its user, otherwise to the creatures targeted — or, with none targeted, to its user when its range is Self " +
+          "its user, otherwise to the creatures targeted (once confirmed, with Confirm Targets) — or, with none targeted, to its user when its range is Self " +
           "or Touch. A choice of several effects stays in dnd5e's effects tray. Effects are applied the way that tray " +
           "applies them, so ones tied to concentration end with it.",
     scope: "world",
@@ -900,7 +901,7 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, "lingeringAreas", {
     name: "Lingering Areas",
     hint: "Spirit Guardians, Moonbeam, Cloud of Daggers and similar keep working after the cast: when a creature enters " +
-          "the area or starts / ends its turn there (by each spell's 2014 or 2024 rules), its save runs through the Save " +
+          "the area or starts / ends its turn there (whichever that spell's 2014 or 2024 text says), its save runs through the Save " +
           "Automation setting — requested, or in Full mode rolled and applied. Watched by the GM's client.",
     scope: "world",
     config: true,
@@ -909,11 +910,13 @@ Hooks.once("init", () => {
   });
 
   game.settings.register(MODULE_ID, "repeatSaves", {
-    name: "Repeat Saves at End of Turn",
-    hint: "Hold Person, Tasha's Hideous Laughter, Blindness / Deafness and similar: at the end of each of the affected " +
-          "creature's turns in combat, request its save again — from its player when online, otherwise rolled by the GM " +
-          "— and remove the spell's effect from it on a success. Covers effects applied by the automation or dnd5e's " +
-          "effects tray.",
+    name: "Repeat Saves",
+    hint: "Effects a creature can shake off: request its save again — from its player when online, otherwise rolled by the " +
+          "GM — and remove the effect on a success. Made when the effect says: at the end of each of its turns in combat (Hold " +
+          "Person, a dragon's Frightful Presence), when it takes damage (Dominate Person), or both (Hideous Laughter). Fear waits " +
+          "until the creature can't see the caster, Flesh to Stone and Contagion count to three, and two-stage effects (Petrifying " +
+          "Gaze, 2024 Sleep) turn into their second stage on a failure. Spells are listed in the module; monster abilities, " +
+          "features and items are read from their description. Covers effects applied by the automation or dnd5e's effects tray.",
     scope: "world",
     config: true,
     type: Boolean,
@@ -960,7 +963,7 @@ Hooks.once("init", () => {
     name: "Confirm Targets",
     hint: "Before the module automates a use, show its targets for the caster to confirm: target or untarget creatures " +
           "on the canvas while it's open, or remove them from the list. Applies to what the automation settings act on " +
-          "— saves, healing, damage-only activities, rays and beams — and, with the last choice, every attack. Areas only: " +
+          "— saves, healing, damage-only activities, effects applied on use, rays and beams — and, with the last choice, every attack. Areas only: " +
           "when an area is placed (its creatures are targeted first).",
     scope: "world",
     config: true,
@@ -1039,9 +1042,9 @@ const SETTINGS_LAYOUT = [
   { title: "Attacks", keys: ["skipAttackDialog", "attackAutomation", "attackAdvantage", "autoCrits", "weaponMastery", "onHitRiders", "rayAutomation"] },
   { title: "Saving Throws", keys: ["saveAutomation", "saveRules", "legendaryResistance", "repeatSaves", "deathSaves"] },
   { title: "Concentration", keys: ["concentrationAutoRoll", "concentrationBreak"] },
-  { title: "Healing, Damage & Effects", keys: ["healingAutomation", "damageOnlyAutomation", "effectAutomation", "retaliation"] },
+  { title: "Healing, Damage & Effects", keys: ["healingAutomation", "damageOnlyAutomation", "effectAutomation", "retaliation", "persistentDamage"] },
   { title: "Reactions & Roll Bonuses", keys: ["reactionPrompts", "rollBoosts", "opportunityAttacks"] },
-  { title: "Targets, Areas & Walls", keys: ["targetConfirmation", "lingeringAreas", "clearInstantAreas", "wallSpells"] },
+  { title: "Targets, Areas & Walls", keys: ["targetConfirmation", "lingeringAreas", "clearInstantAreas", "wallSpells", "teleportRange"] },
   { title: "Chat & Turns", keys: ["privateRollOutcome", "turnSummary"] },
   { title: "Class Features", keys: ["invocations", "metamagic"],
     hint: "Other class features and feats go with the rule they use: Sneak Attack, Divine Smite and the smites, Divine and " +

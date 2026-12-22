@@ -43,14 +43,16 @@ export const noResults = (targets) => targets.map(t => ({ token: t.token, result
  * own save stays a normal card, where they see their roll, any Luck Dice spent,
  * and the result.
  */
-export async function rollAutomatedSave(target, { activityUuid, activityName, usageId, ability, dc, fastForward, link }) {
+export async function rollAutomatedSave(target, { activityUuid, activityName, usageId, ability, dc, fastForward, link, advantage, disadvantage }) {
   const { tokenDoc, actor } = await resolveTarget(target);
   if (!actor?.rollSavingThrow) return null;
   const activity = activityUuid ? await fromUuid(activityUuid) : null;
 
   const rollData = { ability, target: dc, ...(fastForward ? NO_DIALOG : {}) };
   // Heightened Spell (metamagic.mjs): this creature saves with disadvantage.
-  if (target.heightened) rollData.disadvantage = true;
+  if (target.heightened || disadvantage) rollData.disadvantage = true;
+  // A repeat save with its own terms (repeat-saves.mjs): Hideous Laughter's on taking damage.
+  if (advantage) rollData.advantage = true;
   if (activity?.save?.bonus) {
     const bonus     = CONFIG.Dice.BasicRoll.replaceFormulaData(activity.save.bonus, activity.getRollData(), { missing: 0 });
     const bonusData = CONFIG.Dice.BasicRoll.constructParts({ activityBonus: bonus });
