@@ -142,6 +142,36 @@ test("turn changes: the prior creature's end of turn, the next one's start", asy
   assert.equal(runs.length, 0);
 });
 
+test("stepping combat back triggers nothing, and coming to the same turn again doesn't trigger it twice", async () => {
+  const modern = spell({ rules: "2024" }), legacy = spell({ rules: "2014", special: true });
+  makeToken("a", "A"); makeToken("b", "B");
+  tagged(modern, ["a", "b"]); tagged(legacy, ["a", "b"]);
+  const fight = { id: "back", started: true, scene, round: 2, turn: 1 };
+  const done = () => runs.splice(0).map(x => [x.activity, x.token]);
+  await onTurnChange(fight, combat(2, 0, "a"), combat(2, 1, "b"));
+  assert.deepEqual(done(), [["cast", "a"], ["trigger", "b"]]);
+  await onTurnChange(fight, combat(2, 1, "b"), combat(2, 0, "a"));       // Previous Turn
+  await onTurnChange(fight, combat(2, 0, "a"), combat(1, 1, "b"));       // …into the round before
+  assert.deepEqual(done(), []);
+  await onTurnChange(fight, combat(2, 0, "a"), combat(2, 1, "b"));       // forward again: already done
+  assert.deepEqual(done(), []);
+  await onTurnChange(fight, combat(2, 1, "b"), combat(3, 0, "a"));       // on to the next round
+  assert.deepEqual(done(), [["cast", "b"], ["trigger", "a"]]);
+});
+
+test("turn changes: every area goes by the turn that ended, though Foundry reuses its object meanwhile", async () => {
+  makeToken("a", "A"); makeToken("b", "B");
+  tagged(spell({ rules: "2024" }), ["a"]);
+  const second = tagged(spell({ rules: "2024" }), ["a"]);
+  const fight = { id: "reuse", started: true, scene, round: 1, turn: 1 };
+  const prior = combat(1, 0, "a");
+  const change = onTurnChange(fight, prior, combat(1, 1, "b"));
+  Object.assign(prior, combat(1, 1, "b"));
+  await change;
+  assert.equal(runs.length, 2);
+  assert.equal(await triggerArea(second, scene.tokens.find(t => t.id === "a"), "end", "reuse:1:0"), false);   // noted as that turn's
+});
+
 test("movement: entering along the path; 2024 areas moving onto others; tagging isn't entering", async () => {
   const modern = spell({ rules: "2024" }), legacy = spell({ rules: "2014", special: true });
   const mover = makeToken("m", "Mover").document;

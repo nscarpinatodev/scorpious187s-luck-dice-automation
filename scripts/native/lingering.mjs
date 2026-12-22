@@ -117,6 +117,9 @@ function safeInside(token, region) {
 }
 const turnKeyOf = (combat, state) => combat?.started && state ? `${combat.id}:${state.round}:${state.turn}` : null;
 const currentTurn = () => turnKeyOf(game.combat, game.combat);
+/** Whether combat went back (Previous Turn / Round): Foundry announces that as a turn change too, but no turn ended or started. */
+export const wentBack = (prior, current) => !!prior && !!current
+  && (current.round < prior.round || (current.round === prior.round && (current.turn ?? prior.turn) < prior.turn));
 
 // Who's inside each lingering area, by region id, so entering can be told from staying.
 const members = new Map();
@@ -172,13 +175,14 @@ export async function triggerArea(region, tokenDoc, kind, turn = currentTurn()) 
   if (!data || !tokenDoc?.actor || !stillActive(data)) return false;
   const timing = timingOf(data);
   if (kind === "enter" ? !timing.enter : kind !== timing.turn) return false;
-  // Usually, 2024: once per turn for anything. 2014: entering only counts the first time on a turn.
-  const limit = !timing.once ? (kind === "enter" ? `${region.id}:${tokenDoc.id}:enter` : null) : `${region.id}:${tokenDoc.id}`;
-  if (turn && limit && lastTriggered.get(limit) === turn) return false;
+  // Usually, 2024: once per turn for anything. 2014: entering only counts the first time on a turn, and its start or
+  // end once too, for a turn the GM went back from and comes to again.
+  const limit = `${region.id}:${tokenDoc.id}${timing.once ? "" : `:${kind}`}`;
+  if (turn && lastTriggered.get(limit) === turn) return false;
 
   const activity = await areaActivity(data);
   if (!activity || !affects(activity, tokenDoc)) return false;
-  if (turn && limit) lastTriggered.set(limit, turn);
+  if (turn) lastTriggered.set(limit, turn);
 
   const usage = data.usage ? game.messages.get(data.usage) ?? null : null;
   // The cast's card carries the effects to apply, when the trigger is the same activity (2024 data).
@@ -207,17 +211,19 @@ async function runAreaTrigger(activity, tokenDoc, usage) {
   if (mode === "full") await requestApplyDamage(message, [target]);
 }
 
-/** combatTurnChange: the creature whose turn ended, and the one whose turn starts. */
+/** combatTurnChange: the creature whose turn ended, and the one whose turn starts. Nothing when combat goes back. */
 export async function onTurnChange(combat, prior, current) {
-  if (!isLingeringAreasEnabled() || !isTriggerClient() || !combat?.started) return;
+  if (!isLingeringAreasEnabled() || !isTriggerClient() || !combat?.started || wentBack(prior, current)) return;
+  // Noted before anything is waited for: Foundry reuses `prior` for the next turn change.
+  const endedTurn = turnKeyOf(combat, prior), startedTurn = turnKeyOf(combat, current);
   const scene = combat.scene ?? canvas.scene;
   const token = (id) => id ? scene?.tokens?.get?.(id) : null;
   const regions = lingeringRegions(scene);
   if (!regions.length) return;
   const ended = token(prior?.tokenId), starting = token(current?.tokenId);
   for (const region of regions) {
-    if (ended && safeInside(ended, region)) await triggerArea(region, ended, "end", turnKeyOf(combat, prior));
-    if (starting && safeInside(starting, region)) await triggerArea(region, starting, "start", turnKeyOf(combat, current));
+    if (ended && safeInside(ended, region)) await triggerArea(region, ended, "end", endedTurn);
+    if (starting && safeInside(starting, region)) await triggerArea(region, starting, "start", startedTurn);
   }
 }
 

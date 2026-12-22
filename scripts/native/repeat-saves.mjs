@@ -20,7 +20,7 @@ import { requestSaves, saveOf } from "./saves.mjs";
 import { hasLineOfSight } from "./advantage.mjs";
 import { repeatRule, repeatSaveActivity, becomesEffect } from "./repeat-rules.mjs";
 import { MODULE_ID, debug, getSaveAutomation, isRepeatSavesEnabled, activePlayerOwner, inAntimagic, socket } from "./shared.mjs";
-import { isTriggerClient } from "./lingering.mjs";
+import { isTriggerClient, wentBack } from "./lingering.mjs";
 
 export const REPEAT_FLAG = "repeatSave";
 
@@ -97,10 +97,6 @@ function inTurn(actor, run) {
   queues.set(key, settled);
   return next;
 }
-
-/** Whether combat went back (Previous Turn / Round): Foundry announces that as a turn change too, but no turn ended. */
-const wentBack = (prior, current) => !!current
-  && (current.round < prior.round || (current.round === prior.round && (current.turn ?? prior.turn) < prior.turn));
 
 /**
  * combatTurnChange (primary GM): the creature whose turn just ended repeats each
