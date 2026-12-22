@@ -266,6 +266,33 @@ test("Distant Spell through the rifle: doubled on the rifle's range; the spell o
   assert.equal(real.range.value, 240);
 });
 
+test("Distant Spell with Eldritch Spear or AC5E's Spell Sniper: each counts once in a casting's range", async () => {
+  settings.metamagic = true;
+  settings.invocations = true;
+  /** Cast a cantrip with the given Metamagic, and return the range on the casting's copy and on the sheet's spell. */
+  const castWith = (choice, features, { points = 5, mult = 1, identifier = "eldritch-blast" } = {}) => {
+    const c = caster([item("font-of-magic", { uses: points }), item("distant-spell"), ...features]);
+    const activity = rangedSpell(c, { value: 120 * mult, identifier, mult });
+    const real = rangedSpell(c, { value: 120, identifier });
+    uuids.set(activity.uuid, real);
+    onMetamagicUsed(activity, { ldaMetamagic: { choice } }, { message: null });
+    return [activity.range.value, real.range.value];
+  };
+  const spear24 = item("eldritch-spear"), spear14 = item("eldritch-spear", { rules: "2014" });
+  // Warlock 5: 120 + 150 = 270, doubled by Distant Spell = 540; through the rifle, twice that.
+  assert.deepEqual(castWith("", [spear24]), [270, 270]);
+  assert.deepEqual(castWith("distant", [spear24]), [540, 540]);
+  assert.deepEqual(castWith("distant", [spear24], { mult: 2 }), [1080, 540]);
+  assert.deepEqual(castWith("distant", [spear14]), [600, 600]);
+  assert.deepEqual(castWith("distant", []), [240, 240]);
+  // Another option, or no points for Distant Spell: Eldritch Spear's range alone.
+  assert.deepEqual(castWith("quickened", [spear24, item("quickened-spell")]), [270, 270]);
+  assert.deepEqual(castWith("distant", [spear24], { points: 0 }), [270, 270]);
+  // A 2014 Spell Sniper in a 2024 world: 120 × 2 × 2 = 480, less the 60 AC5E adds.
+  withAC5E("modern", () => assert.deepEqual(castWith("distant", [item("spell-sniper", { rules: "2014" })], { identifier: "fire-bolt" }), [420, 420]));
+  await new Promise(resolve => setImmediate(resolve)); // the points are spent
+});
+
 // ── Sculpt Spells (Evocation wizards), under Saving Throw Rules ──
 test("Sculpt Spells: an Evocation spell with allies in it; up to 1 + the level cast, allies ticked; none otherwise", async () => {
   settings.saveRules = true;

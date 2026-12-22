@@ -177,28 +177,36 @@ export function onRenderUsageDialog(app, element) {
 
 // ── Casting: after the use ────────────────────────────────────────────────────
 
+/** The option chosen for this casting, if the caster has it and the points for it (a warning if not), or null. */
+function chosenOption(activity, usageConfig) {
+  const key = usageConfig?.ldaMetamagic?.choice;
+  const option = METAMAGIC[key];
+  if (!option || option.later || !isMetamagicEnabled()) return null;
+  const owned = feature(activity.actor, option.identifier);
+  const cost = owned ? metamagicCost(key, owned, castLevel(activity.item, usageConfig)) : Infinity;
+  if (!owned || cost > sorceryPoints(activity.actor)) {
+    ui.notifications?.warn(`Luck Dice Automation: not enough Sorcery Points for ${option.name}.`);
+    return null;
+  }
+  return { key, option, owned, cost };
+}
+
 /**
  * dnd5e.postUseActivity: the chosen option. Synchronous up to dnd5e's follow-up roll (the range, a
  * 2014 Twinned attack's own rolls); then the points are spent and it's noted on the card.
  */
 export function onMetamagicUsed(activity, usageConfig, results) {
-  adjustCastRange(activity, null); // Eldritch Spear, even without Metamagic
-  const key = usageConfig?.ldaMetamagic?.choice;
-  const option = METAMAGIC[key];
-  if (!option || option.later || !isMetamagicEnabled()) return;
-  const actor = activity.actor, item = activity.item;
-  const owned = feature(actor, option.identifier);
-  const cost = owned ? metamagicCost(key, owned, castLevel(item, usageConfig)) : Infinity;
-  if (!owned || cost > sorceryPoints(actor)) {
-    ui.notifications?.warn(`Luck Dice Automation: not enough Sorcery Points for ${option.name}.`);
-    return;
-  }
+  const chosen = chosenOption(activity, usageConfig);
+  // Once per casting, even without Metamagic (Eldritch Spear): a second pass would add to a range already extended.
+  adjustCastRange(activity, chosen?.key ?? null);
+  if (!chosen) return;
+  const { key, option, owned, cost } = chosen;
+  const item = activity.item;
   const state = { key, name: option.name, cost, rules: rulesOf(owned), damageType: usageConfig.ldaMetamagic?.damageType || null,
     usageId: results?.message?.id ?? null, notes: [] };
   if (state.usageId) castsByUsage.set(state.usageId, state);
   if (item?.uuid) castsBySpell.set(item.uuid, state);
 
-  if (key === "distant") adjustCastRange(activity, "distant");
   let twinAttacks = false;
   if (key === "twinned" && state.rules === "2014" && isLike(activity, "attack") && usageConfig.subsequentActions !== false) {
     usageConfig.subsequentActions = false; // an attack at each of the two targets instead
