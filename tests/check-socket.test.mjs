@@ -39,10 +39,11 @@ test("checkRequest: a player can't start a check on another's client", async () 
   } finally { foundry.applications.api.DialogV2.wait = wait; }
 });
 
-test("midiSaveFailed from a GM only; the steps and result it sends back are taken from the owner only", async () => {
+test("midiSaveFailed from a GM, or a player with their own card (midi-saves.test.mjs); the steps and result it sends back are taken from the owner only", async () => {
   const ask = { type: "midiSaveFailed", actorId: "hero", rollTotal: 8, dc: 12 };
   await deliver("alice", ask, "bob");
   assert.equal(prompted, 0);
+  assert.deepEqual(sent.splice(0).map(m => [m.type, m.passed]), [["midiSaveResult", false]]); // refused, so nobody waits
   await deliver("alice", ask, "gm");
   assert.equal(prompted, 1);
   const [step, result] = sent.splice(0);
