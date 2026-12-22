@@ -121,6 +121,23 @@ const currentTurn = () => turnKeyOf(game.combat, game.combat);
 export const wentBack = (prior, current) => !!prior && !!current
   && (current.round < prior.round || (current.round === prior.round && (current.turn ?? prior.turn) < prior.turn));
 
+// The latest round each combatant's turn has begun in, by combat.
+const begun = new WeakMap();
+/**
+ * combatTurnChange, once per change, before anything is waited for: whether `current`'s turn begins now — not when combat
+ * goes back, nor when it comes to a turn that had already begun, nor when only the turn order changed around it.
+ */
+export function turnBegins(combat, prior, current) {
+  if (!begun.has(combat)) begun.set(combat, new Map());
+  const rounds = begun.get(combat);
+  const who = (state) => state?.combatantId ?? state?.tokenId ?? null;
+  const note = (state) => { if (who(state)) rounds.set(who(state), Math.max(state.round, rounds.get(who(state)) ?? 0)); };
+  note(prior); // it was their turn: that one began, even if this client wasn't here for it
+  const already = (rounds.get(who(current)) ?? -1) >= current?.round;
+  note(current);
+  return !!who(current) && !already && !wentBack(prior, current);
+}
+
 // Who's inside each lingering area, by region id, so entering can be told from staying.
 const members = new Map();
 // The turn each (area, creature) last triggered, for the once-per-turn limits.

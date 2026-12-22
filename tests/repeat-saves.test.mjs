@@ -53,7 +53,9 @@ function effect(id, originActivity, { flags = {}, concentration = false } = {}) 
   return e;
 }
 const fight = { id: "c", started: true, scene, round: 1, turn: 1 };
-const ended = (tokenId) => ({ round: 1, turn: 0, tokenId });
+let round = 10;
+/** The end of one of its turns, in a new round each time. */
+const ended = (tokenId) => ({ round: round++, turn: 0, tokenId });
 
 test("an effect from a repeat-save spell is tagged with its save", async () => {
   const hp = holdPerson();
@@ -123,6 +125,24 @@ test("stepping combat back a turn or a round isn't the end of a turn: no save", 
   await onTurnEndRepeatSaves(fight, at(2, 1), { round: 2, turn: 2 });   // the next turn
   await onTurnEndRepeatSaves(fight, at(2, 3), { round: 3, turn: 0 });   // the next round
   assert.equal(actor.saves.length, 2);
+});
+
+test("a turn ended again after going back: one save for each effect, but one put on it meanwhile still gets its own", async () => {
+  const hp = holdPerson(), slow = holdPerson({ identifier: "slow" });
+  const flag = (activity) => ({ [MODULE_ID]: { [REPEAT_FLAG]: { ability: "wis", dc: 15, activity: activity.uuid, name: "Spell" } } });
+  const { actor } = creature("ogre");
+  actor.addEffect(effect("held", hp.uuid, { flags: flag(hp) }));
+  const turn = { round: 5, turn: 1, tokenId: "ogre" }, next = { round: 5, turn: 2 };
+  await onTurnEndRepeatSaves(fight, turn, next);
+  assert.equal(actor.saves.length, 1);
+  await onTurnEndRepeatSaves(fight, next, turn);                         // Previous Turn
+  await onTurnEndRepeatSaves(fight, turn, next);
+  assert.equal(actor.saves.length, 1);
+  actor.addEffect(effect("slowed", slow.uuid, { flags: flag(slow) }));   // back once more, and slowed there
+  await onTurnEndRepeatSaves(fight, turn, next);
+  assert.equal(actor.saves.length, 2);
+  await onTurnEndRepeatSaves(fight, { ...turn, round: 6 }, { round: 6, turn: 2 });
+  assert.equal(actor.saves.length, 4);                                   // the next round: both
 });
 
 // ── Rules: when each effect is saved against ──────────────────────────────────
@@ -231,7 +251,7 @@ test("two stages: applied on the creature's own turn, it waits for the end of th
   game.combat = { ...fight, turn: 0, combatant: { actor } };
   const e = await applied(actor, breath(), "Incapacitated");
   game.combat = null;
-  await onTurnEndRepeatSaves(fight, ended("fighter"));                     // the turn it was applied on
+  await onTurnEndRepeatSaves(fight, { ...ended("fighter"), round: 1 });    // the turn it was applied on
   assert.equal(actor.saves.length, 0);
   await onTurnEndRepeatSaves(fight, { ...ended("fighter"), round: 2 });
   assert.equal(actor.saves.length, 1);

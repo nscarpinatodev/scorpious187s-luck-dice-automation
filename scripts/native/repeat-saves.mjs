@@ -98,6 +98,10 @@ function inTurn(actor, run) {
   return next;
 }
 
+// The turn each effect was last saved against at the end of, so a turn the GM went back to and ended again brings no second save.
+const savedAt = new Map();
+const savedKey = (actor, effect) => `${actor.uuid}|${effect.id}`;
+
 /**
  * combatTurnChange (primary GM): the creature whose turn just ended repeats each
  * such save; a success removes that effect. Effects from the same spell share one save.
@@ -110,10 +114,11 @@ export async function onTurnEndRepeatSaves(combat, prior, current = null) {
   const ended = `${combat.id}:${prior.round}:${prior.turn}`;
   // An effect that has run out needs no more saves — except a second stage's: its save is what comes of it.
   const due = () => repeatEffects(actor, "turn").filter(e => {
+    if (savedAt.get(savedKey(actor, e)) === ended) return false;
     const data = dataOf(e);
     return data.once ? data.since !== ended : !e.duration?.expired;
   });
-  await inTurn(actor, () => makeRepeatSaves(tokenDoc, actor, due()));
+  await inTurn(actor, () => makeRepeatSaves(tokenDoc, actor, due(), { ended }));
 }
 
 /**
@@ -155,7 +160,7 @@ async function seesSource(tokenDoc, data) {
   return !!source && !!tokenDoc && source.parent === tokenDoc.parent && hasLineOfSight(tokenDoc, source);
 }
 
-async function makeRepeatSaves(tokenDoc, actor, effects, { damage = false } = {}) {
+async function makeRepeatSaves(tokenDoc, actor, effects, { damage = false, ended = null } = {}) {
   // Antimagic (dnd5e 6.1+): a magical effect is suppressed on it, not ended — nothing to save against.
   if (!effects.length || inAntimagic(actor)) return;
   const mode = getSaveAutomation();
@@ -184,6 +189,7 @@ async function makeRepeatSaves(tokenDoc, actor, effects, { damage = false } = {}
     const outcome = result?.result;
     if (!outcome) { debug(`repeat saves: no save from ${name} for ${data.name}`); continue; }
     const left = group.filter(e => actor.effects.get(e.id));
+    if (ended) for (const effect of left) savedAt.set(savedKey(actor, effect), ended);
     const detail = `${outcome.total} vs DC ${data.dc}`;
 
     let settled = true, count = "";

@@ -2,7 +2,7 @@ import { env } from "./env.mjs";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import {
-  rulesOf, triggerActivity, recordLingeringArea, triggerArea, onTurnChange, onTokenMoved, onRegionChanged,
+  rulesOf, triggerActivity, recordLingeringArea, triggerArea, turnBegins, onTurnChange, onTokenMoved, onRegionChanged,
   lingeringRunner, LINGERING_FLAG
 } from "../scripts/native/lingering.mjs";
 
@@ -170,6 +170,23 @@ test("turn changes: every area goes by the turn that ended, though Foundry reuse
   await change;
   assert.equal(runs.length, 2);
   assert.equal(await triggerArea(second, scene.tokens.find(t => t.id === "a"), "end", "reuse:1:0"), false);   // noted as that turn's
+});
+
+test("whether a turn begins: not on going back or coming to it again, nor when only the order changes", () => {
+  const at = (round, turn, combatantId) => ({ round, turn, combatantId, tokenId: `t${combatantId}` });
+  const fight = {};
+  assert.equal(turnBegins(fight, at(0, null, null), at(1, 0, "a")), true);
+  assert.equal(turnBegins(fight, at(1, 0, "a"), at(1, 1, "b")), true);
+  assert.equal(turnBegins(fight, at(1, 1, "b"), at(1, 2, "b")), false);   // someone joined ahead of b
+  assert.equal(turnBegins(fight, at(1, 2, "b"), at(1, 1, "b")), false);   // …and left
+  assert.equal(turnBegins(fight, at(1, 1, "b"), at(1, 1, "c")), true);    // b was removed: c is next, in its place
+  assert.equal(turnBegins(fight, at(1, 1, "c"), at(2, 0, "a")), true);
+  assert.equal(turnBegins(fight, at(2, 0, "a"), at(1, 1, "c")), false);   // Previous Turn
+  assert.equal(turnBegins(fight, at(1, 1, "c"), at(2, 0, "a")), false);
+  assert.equal(turnBegins(fight, at(2, 0, "a"), at(3, 0, "a")), true);    // alone in it
+  const reloaded = {};                                                    // a client that joined during a's turn
+  assert.equal(turnBegins(reloaded, at(2, 0, "a"), at(1, 1, "c")), false);
+  assert.equal(turnBegins(reloaded, at(1, 1, "c"), at(2, 0, "a")), false);
 });
 
 test("movement: entering along the path; 2024 areas moving onto others; tagging isn't entering", async () => {

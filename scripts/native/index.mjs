@@ -33,7 +33,7 @@ import { applyActivityEffects, applyUseEffects } from "./effects.mjs";
 import { isPrivateGMCard, shareWithTargets } from "./outcome.mjs";
 import { rayCount, fireRays } from "./projectiles.mjs";
 import { claimRiderUse } from "./riders.mjs";
-import { recordLingeringArea, tagLingeringArea, onTurnChange, onTokenMoved, onRegionChanged, isTriggerClient } from "./lingering.mjs";
+import { recordLingeringArea, tagLingeringArea, onTurnChange, onTokenMoved, onRegionChanged, isTriggerClient, turnBegins } from "./lingering.mjs";
 import { onEffectCreated, onTurnEndRepeatSaves, onDamageAppliedRepeat, repeatOnDamageGM } from "./repeat-saves.mjs";
 import { answerReaction, pendingReactions, extendReaction, onTurnStartReaction, onCombatEndedReactions } from "./reactions.mjs";
 import { onPreRollAttack, onPreRollDamage, onPreRollDamageFeats, onRenderAttackDialog, consumeAttackMarks, consumeRollMarks, consumeAttackMarkGM } from "./advantage.mjs";
@@ -194,13 +194,22 @@ Hooks.once("ready", () => {
     onTurnStartReaction(combat, current).catch(err => console.error(`[${MODULE_ID}] reaction back:`, err)));
   Hooks.on("deleteCombat", (combat) =>
     onCombatEndedReactions(combat).catch(err => console.error(`[${MODULE_ID}] reactions back:`, err)));
-  // The turn that ended: Disengaged ends. The turn that starts: its summary, then a dying character's death save.
+  // The turn that ended: Disengaged ends. The turn that starts: its summary, then a dying character's death save, and
+  // what else happens at its start — once, though the GM goes back a turn or comes to it again.
   Hooks.on("combatTurnChange", (combat, prior, current) => {
+    const begins = turnBegins(combat, prior, current);
     onTurnEndDisengage(combat, prior).catch(err => console.error(`[${MODULE_ID}] disengage:`, err));
     onTurnStartSummary(combat, current)
       .catch(err => console.error(`[${MODULE_ID}] turn summary:`, err))
-      .then(() => onTurnStartDeathSave(combat, current))
+      .then(() => begins ? onTurnStartDeathSave(combat, current) : null)
       .catch(err => console.error(`[${MODULE_ID}] death save:`, err));
+    if (!begins) return;
+    onTurnStartCloak(combat, current).catch(err => console.error(`[${MODULE_ID}] cloak of flies:`, err));
+    onTurnStartSearing(combat, current, { isTrigger: isTriggerClient }).catch(err => console.error(`[${MODULE_ID}] searing smite:`, err))
+      .then(() => onTurnStartRegeneration(combat, current, { isTrigger: isTriggerClient }))
+      .catch(err => console.error(`[${MODULE_ID}] regeneration:`, err))
+      .then(() => onTurnStartPersistent(combat, current, { isTrigger: isTriggerClient }))
+      .catch(err => console.error(`[${MODULE_ID}] persistent damage:`, err));
   });
   Hooks.on("updateActor", (actor, changes) =>
     onActorUpdatedAgathys(actor, changes).catch(err => console.error(`[${MODULE_ID}] armor of agathys:`, err)));
@@ -220,14 +229,6 @@ Hooks.once("ready", () => {
     .then(() => onDamageAppliedGift(actor))
     .catch(err => console.error(`[${MODULE_ID}] gift of the protectors:`, err)));
   Hooks.on("dnd5e.restCompleted", (actor) => onRestRelentless(actor).catch(err => console.error(`[${MODULE_ID}] relentless rage:`, err)));
-  Hooks.on("combatTurnChange", (combat, prior, current) =>
-    onTurnStartCloak(combat, current).catch(err => console.error(`[${MODULE_ID}] cloak of flies:`, err)));
-  Hooks.on("combatTurnChange", (combat, prior, current) =>
-    onTurnStartSearing(combat, current, { isTrigger: isTriggerClient }).catch(err => console.error(`[${MODULE_ID}] searing smite:`, err))
-      .then(() => onTurnStartRegeneration(combat, current, { isTrigger: isTriggerClient }))
-      .catch(err => console.error(`[${MODULE_ID}] regeneration:`, err))
-      .then(() => onTurnStartPersistent(combat, current, { isTrigger: isTriggerClient }))
-      .catch(err => console.error(`[${MODULE_ID}] persistent damage:`, err)));
   Hooks.on("dnd5e.postRollDeathSave", onPostRollDeathSave);
   Hooks.on("preDeleteRegion", onPreDeleteRegion); // returns false only to keep a lingering area or a wall spell's
   Hooks.on("deleteRegion", (region) => onRegionDeletedWalls(region).catch(err => console.error(`[${MODULE_ID}] wall spells:`, err)));
