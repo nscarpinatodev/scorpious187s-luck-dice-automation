@@ -233,11 +233,13 @@ Hooks.once("ready", () => {
   Hooks.on("deleteRegion", (region) => onRegionDeletedWalls(region).catch(err => console.error(`[${MODULE_ID}] wall spells:`, err)));
   // dnd5e doesn't remove a concentration spell's area when concentration ends; the module does.
   Hooks.on("deleteActiveEffect", (effect) => onConcentrationEnded(effect).catch(err => console.error(`[${MODULE_ID}] concentration areas:`, err)));
-  Hooks.on("combatTurnChange", (combat, prior, current) =>
+  Hooks.on("combatTurnChange", (combat, prior, current) => {
+    const ended = { ...prior }; // Foundry reuses the object for the next turn change, which may come before the areas' saves are in
     onTurnChange(combat, prior, current)
       .catch(err => console.error(`[${MODULE_ID}] lingering turn:`, err))
-      .then(() => onTurnEndRepeatSaves(combat, prior))
-      .catch(err => console.error(`[${MODULE_ID}] repeat saves:`, err)));
+      .then(() => onTurnEndRepeatSaves(combat, ended, current))
+      .catch(err => console.error(`[${MODULE_ID}] repeat saves:`, err));
+  });
   Hooks.on("createActiveEffect", (effect) =>
     onEffectCreated(effect).catch(err => console.error(`[${MODULE_ID}] repeat saves:`, err)));
   // The Persistent Damage status turned on from the token HUD: ask what it deals.

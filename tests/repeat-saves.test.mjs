@@ -111,6 +111,20 @@ test("only out of combat no; only for the creature whose turn ended; not on othe
   assert.equal(actor.saves.length, 0);
 });
 
+test("stepping combat back a turn or a round isn't the end of a turn: no save", async () => {
+  const hp = holdPerson();
+  const flag = { [MODULE_ID]: { [REPEAT_FLAG]: { ability: "wis", dc: 15, activity: hp.uuid, name: "Hold Person" } } };
+  const { actor } = creature("goblin");
+  actor.addEffect(effect("paralyzed", hp.uuid, { flags: flag }));
+  const at = (round, turn) => ({ round, turn, tokenId: "goblin" });
+  await onTurnEndRepeatSaves(fight, at(2, 1), { round: 2, turn: 0 });   // Previous Turn
+  await onTurnEndRepeatSaves(fight, at(2, 0), { round: 1, turn: 3 });   // …into the round before
+  assert.equal(actor.saves.length, 0);
+  await onTurnEndRepeatSaves(fight, at(2, 1), { round: 2, turn: 2 });   // the next turn
+  await onTurnEndRepeatSaves(fight, at(2, 3), { round: 3, turn: 0 });   // the next round
+  assert.equal(actor.saves.length, 2);
+});
+
 // ── Rules: when each effect is saved against ──────────────────────────────────
 let seq = 0;
 /** An item with one save activity and its effects ({ name: [statuses] }), as dnd5e holds them. */

@@ -98,12 +98,16 @@ function inTurn(actor, run) {
   return next;
 }
 
+/** Whether combat went back (Previous Turn / Round): Foundry announces that as a turn change too, but no turn ended. */
+const wentBack = (prior, current) => !!current
+  && (current.round < prior.round || (current.round === prior.round && (current.turn ?? prior.turn) < prior.turn));
+
 /**
  * combatTurnChange (primary GM): the creature whose turn just ended repeats each
  * such save; a success removes that effect. Effects from the same spell share one save.
  */
-export async function onTurnEndRepeatSaves(combat, prior) {
-  if (!isRepeatSavesEnabled() || !isTriggerClient() || !combat?.started || !prior?.tokenId) return;
+export async function onTurnEndRepeatSaves(combat, prior, current = null) {
+  if (!isRepeatSavesEnabled() || !isTriggerClient() || !combat?.started || !prior?.tokenId || wentBack(prior, current)) return;
   const tokenDoc = (combat.scene ?? canvas.scene)?.tokens?.get?.(prior.tokenId);
   const actor = tokenDoc?.actor;
   if (!actor || isDead(actor)) return;

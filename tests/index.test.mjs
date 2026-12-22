@@ -176,3 +176,26 @@ test("the last word on roll windows (dnd5e.preRollV2): the module's own rolls, s
   handler({ hookNames: ["damage", ""], subject: { type: "save" } }, manual);
   assert.equal(manual.configure, true);
 });
+
+test("turn change: repeat saves go by the turn that ended, even once Foundry has moved on; none on going back", async () => {
+  settings.repeatSaves = true;
+  game.modules.set("scorpious187s-lib", { active: true, api: { utils: { primaryGM: () => game.user } } });
+  const { actor } = makeToken("orc", "Orc").document;
+  let saves = 0;
+  const flag = { ability: "wis", dc: 15, activity: "Actor.x.Item.y.Activity.z", name: "Hold Person" };
+  actor.effects = Object.assign([{ id: "p", name: "Paralyzed", getFlag: (_m, key) => key === "repeatSave" ? flag : undefined }], { get: () => null });
+  actor.testUserPermission = () => false;
+  actor.rollSavingThrow = async () => { saves++; return [{ parent: { id: "s", rolls: [{ isSuccess: false, total: 3 }] } }]; };
+  const onTurn = hooks.handlers("combatTurnChange").at(-1);
+  const combat = { id: "c", started: true, scene: env.scene, round: 1, turn: 1 };
+
+  onTurn(combat, { round: 1, turn: 1, tokenId: "orc" }, { round: 1, turn: 0, tokenId: "elf" });          // Previous Turn
+  await env.flush(); await env.flush();
+  assert.equal(saves, 0);
+
+  const prior = { round: 1, turn: 1, tokenId: "orc" };
+  onTurn(combat, prior, { round: 1, turn: 2, tokenId: "elf" });
+  Object.assign(prior, { round: 1, turn: 3, tokenId: "elf" });       // Foundry reuses the object for the next turn change
+  await env.flush(); await env.flush();
+  assert.equal(saves, 1);
+});
