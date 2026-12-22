@@ -99,49 +99,6 @@ function actorHasLuckDice(actor) {
   return !!(getDiceItem(actor, LUCK_DICE_ITEM_NAME) || getDiceItem(actor, IMPACT_DICE_ITEM_NAME));
 }
 
-/**
- * Returns true only on the one client that should handle luck-dice prompts.
- * Midi fires hooks on EVERY connected client simultaneously; if two clients
- * both show dialogs and modify the workflow they race and damage never fires.
- *
- * Priority:
- *  1. workflow.userId === game.user.id  → this IS the initiating client.
- *  2. workflow.userId is a different active user → defer to them.
- *  3. workflow.userId user is offline (or no userId) → fallback:
- *       a. Active non-GM owner of the actor → they handle it.
- *       b. Otherwise GM handles it.
- *
- * Mirror setting: when enabled the GM also receives every prompt in addition to
- * the initiating user. Both clients see the dialog simultaneously.
- */
-function isWorkflowResponder(workflow) {
-  let mirrorToGM = false;
-  try { mirrorToGM = game.settings.get(MODULE_ID, "mirrorToGM"); } catch { /* pre-init */ }
-
-  const wfUserId   = workflow?.userId;
-  const isInitiator = !!(wfUserId && wfUserId === game.user.id);
-
-  // Mirror mode: initiating user AND GM both receive the prompt.
-  if (mirrorToGM) return isInitiator || game.user.isGM;
-
-  // Normal mode: only the initiating user handles the workflow.
-  if (isInitiator) return true;
-
-  // Another active user initiated it — defer to them.
-  if (wfUserId) {
-    const wfUser = game.users.get(wfUserId);
-    if (wfUser?.active) return false;
-    // Initiating user is offline → fall through to fallback.
-  }
-
-  // Fallback for missing/offline workflow.userId: active non-GM owner, then GM.
-  const actor = workflow?.actor;
-  if (!actor) return game.user.isGM;
-  const activeOwner = game.users.find(u => !u.isGM && u.active && actor.testUserPermission(u, "OWNER"));
-  if (activeOwner) return activeOwner.id === game.user.id;
-  return game.user.isGM;
-}
-
 // ── Dialog helpers ────────────────────────────────────────────────────────────
 
 // The dialogs themselves are the shared library's (scorpious187s-lib, a required
@@ -627,11 +584,10 @@ Hooks.once("init", () => {
 
   game.settings.register(MODULE_ID, "mirrorToGM", {
     name: "Mirror roll requests to GM?",
-    hint: "Off (default): Luck Dice prompts are sent only to the person who initiated " +
-          "the roll — the player if the player rolled, the GM if the GM rolled — " +
-          "even if the player controlling that character is currently online. " +
-          "On: every Luck Dice prompt is shown to both the initiating user and the GM " +
-          "simultaneously, regardless of who rolled.",
+    hint: "Only for the checks and saves the GM requests. Off (default): a request goes to the character's player, " +
+          "or to the GM when no player of theirs is online. On: the GM gets it at the same time as the player, and " +
+          "either can roll; each roll is separate, with its own Luck Dice prompt. Attacks, damage and other saves " +
+          "aren't affected: their Luck Dice prompts are never copied to the GM.",
     scope: "world",
     config: true,
     type: Boolean,
@@ -1170,7 +1126,7 @@ return {
   getWorkflowKey, getState,
   getDiceItem, getDiceUses, updateDiceUses,
   getLuckItem, getLuckUses, updateLuckUses,
-  actorHasLuckDice, isWorkflowResponder,
+  actorHasLuckDice,
   promptChoice, promptSlider,
   buildFakeRoll, getKeptD20Result,
   spendDiceFromPools, evaluateReroll, combineRolls, buildDiceAvailableHTML,

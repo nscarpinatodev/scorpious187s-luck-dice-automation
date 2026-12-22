@@ -16,7 +16,7 @@ const {
   MODULE_ID, LUCK_DICE_ITEM_NAME, IMPACT_DICE_ITEM_NAME,
   workflowState, pendingMidiSaveResults, clamp, debug,
   getWorkflowKey, getState, getDiceUses,
-  updateLuckUses, actorHasLuckDice, isWorkflowResponder,
+  updateLuckUses, actorHasLuckDice,
   promptChoice, promptSlider, buildFakeRoll, getKeptD20Result, spendDiceFromPools,
   evaluateReroll, buildDiceAvailableHTML, whisperLuckRegain, maybeRegainLuckDie,
   isLuckDiceEnabled, isInspirationEnabled, actorHasInspiration, consumeInspiration,
@@ -391,7 +391,7 @@ async function promptLuckOnMiss(attack) {
 
 async function promptLuckOnDamage(workflow) {
   const actor = workflow?.actor;
-  if (!actor) return;
+  if (!actor || (!game.user?.isGM && actor.hasPlayerOwner && !actor.isOwner)) return;
 
   const state = getState(workflow);
   if (state.damagePrompted) return;
@@ -653,12 +653,16 @@ Hooks.once("ready", () => {
   Hooks.on("renderChatMessageHTML", (message, html) => injectLuckHistory(message, html));
   Hooks.on("dnd5e.renderChatMessage", (message, html) => injectLuckHistory(message, html));
 
+  // Midi (14.6.0 to 14.7.4, read from its source) calls the workflow hooks below only on
+  // the client running that step: whoever made the roll. No other client can prompt in
+  // its place, and none hears of it, so whichever client gets the hook asks. The
+  // workflow doesn't say who that is (it has no userId).
+
   // ── Missed attacks ─────────────────────────────────────────────────────────
   // hitsChecked fires after Midi's checkHits() and before it displays the hits
   // and final attack roll, so a reroll here is rendered and judged by Midi.
   Hooks.on("midi-qol.hitsChecked", async (workflow) => {
     try {
-      if (!isWorkflowResponder(workflow)) return;
       const actor   = workflow?.actor;
       const hasLuck = isLuckDiceEnabled() && actorHasLuckDice(actor);
       const hasInsp = isInspirationEnabled() && actorHasInspiration(actor);
@@ -689,7 +693,6 @@ Hooks.once("ready", () => {
   Hooks.on("midi-qol.preDamageRoll", async (workflow) => {
     try {
       if (!isLuckDiceEnabled() || !actorHasLuckDice(workflow?.actor)) return;
-      if (!isWorkflowResponder(workflow)) return;
       await promptLuckOnDamage(workflow);
     } catch (err) {
       console.error(`[${MODULE_ID}] preDamageRoll error:`, err);
@@ -702,7 +705,6 @@ Hooks.once("ready", () => {
   // rendered, excluded from effects, and given save damage by Midi itself.
   Hooks.on("midi-qol.postCheckSaves", async (workflow) => {
     try {
-      if (!isWorkflowResponder(workflow)) return;
       const luckOn = isLuckDiceEnabled();
       const inspOn = isInspirationEnabled();
       if (!luckOn && !inspOn) return;
@@ -763,7 +765,7 @@ Hooks.once("ready", () => {
   Hooks.on("midi-qol.RollComplete", async (workflow) => {
     try {
       const key = getWorkflowKey(workflow);
-      if (isLuckDiceEnabled() && actorHasLuckDice(workflow?.actor) && isWorkflowResponder(workflow)) {
+      if (isLuckDiceEnabled() && actorHasLuckDice(workflow?.actor)) {
         const kind   = workflow?.workflowType ?? workflow?.item?.system?.actionType ?? workflow?.type;
         const failed = workflow?.failed === true || workflow?.isFailed === true || workflow?.success === false;
         debug(`RollComplete: kind=${kind} failed=${failed}`);
