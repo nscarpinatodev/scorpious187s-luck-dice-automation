@@ -34,6 +34,7 @@
 
 import { MODULE_ID, debug, escapeHTML, isAttackAdvantageEnabled, isAutoCritsEnabled, isWeaponMasteryEnabled, isSaveRulesEnabled, socket, isLike } from "./shared.mjs";
 import { MASTERY_FLAG } from "./mastery.mjs";
+import { tokenDistance } from "../lib.mjs";
 import { inSunlight, sunlightSensitivity } from "./sunlight.mjs";
 import { sunderedFor, auraOfCourage } from "./features.mjs";
 import { featMarkReasons } from "./feats.mjs";
@@ -69,27 +70,9 @@ export function ac5eCovers() {
 
 const doc = (token) => token?.document ?? token ?? null;
 
-/** Distance between two tokens' nearest grid spaces (in scene units), elevation included. */
-export function tokenDistance(a, b) {
-  a = doc(a); b = doc(b);
-  const grid = canvas?.grid;
-  if (!a || !b || !grid || a.parent !== b.parent) return Infinity;
-  const at = (token, point) => ({ ...point, elevation: token.elevation ?? 0 });
-  if (!grid.isGridless && a.getOccupiedGridSpaceOffsets && b.getOccupiedGridSpaceOffsets) {
-    let best = Infinity;
-    for (const oa of a.getOccupiedGridSpaceOffsets()) {
-      for (const ob of b.getOccupiedGridSpaceOffsets()) {
-        const d = grid.measurePath([at(a, grid.getCenterPoint(oa)), at(b, grid.getCenterPoint(ob))]).distance;
-        if (d < best) best = d;
-      }
-    }
-    return best;
-  }
-  // Gridless: centre to centre, less each token's half-size.
-  const center = (t) => t.object?.center ?? { x: t.x + (t.width * grid.size) / 2, y: t.y + (t.height * grid.size) / 2 };
-  const d = grid.measurePath([at(a, center(a)), at(b, center(b))]).distance;
-  return Math.max(0, d - ((a.width + b.width) / 2) * grid.distance + grid.distance);
-}
+// Distance between two tokens' nearest grid spaces (in scene units), elevation
+// included — the family's shared measure, so modules never disagree on range.
+export { tokenDistance };
 
 // Foundry 14 Scene Levels: each wall belongs to a level, and floors and ceilings (surfaces) lie between
 // levels. Unless told which level and elevation to test, Foundry's collision tests use the level the user

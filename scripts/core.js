@@ -144,50 +144,24 @@ function isWorkflowResponder(workflow) {
 
 // ── Dialog helpers ────────────────────────────────────────────────────────────
 
-/** Show a multi-button choice dialog. */
+// The dialogs themselves are the shared library's (scorpious187s-lib, a required
+// dependency). This file is a classic script and cannot import it, so it goes
+// through the library's runtime API, which exists from init onward — before any
+// prompt can be shown.
+const libDialogs = () => game.modules.get("scorpious187s-lib").api.utils.dialogs;
+
+/** Show a multi-button choice dialog. Resolves null when it is dismissed. */
 async function promptChoice(title, content, buttons) {
   debug(`promptChoice: "${title}" — options: ${buttons.map((b) => b.action).join(", ")}`);
-  const dialogButtons = buttons.map((b) => ({ action: b.action, label: b.label, callback: () => b.action }));
-  return foundry.applications.api.DialogV2.wait({ window: { title }, content, buttons: dialogButtons });
+  return libDialogs().promptChoice(title, content, buttons, { dismissed: null });
 }
 
 /** Show a slider input dialog. Returns the selected number, or null if cancelled. */
 async function promptSlider(title, content, inputId, min, max, defaultVal = min) {
   debug(`promptSlider: "${title}" min=${min} max=${max} default=${defaultVal}`);
-
-  const sliderHtml = `${content}
-    <div style="display:flex;align-items:center;gap:10px;margin-top:8px">
-      <input id="${inputId}" type="range" min="${min}" max="${max}" value="${defaultVal}" style="flex:1">
-      <output id="${inputId}_out" style="min-width:2em;text-align:right;font-weight:bold">${defaultVal}</output>
-      <span>d6</span>
-    </div>`;
-
-  function wireSlider(html) {
-    const slider = html?.querySelector?.(`#${inputId}`) ?? document.getElementById(inputId);
-    const output = html?.querySelector?.(`#${inputId}_out`) ?? document.getElementById(`${inputId}_out`);
-    if (slider && output) {
-      slider.addEventListener("input", () => { output.textContent = slider.value; });
-      debug(`promptSlider: wired input listener for #${inputId}`);
-    } else {
-      debug(`promptSlider: could not find #${inputId} — html type=${html?.constructor?.name}`);
-    }
-  }
-
-  return foundry.applications.api.DialogV2.prompt({
-    window: { title },
-    content: sliderHtml,
-    ok: {
-      label: "Confirm",
-      callback: (_event, button, html) => {
-        const el  = html?.querySelector?.(`#${inputId}`) ?? button?.form?.elements?.[inputId];
-        const val = Number(el?.value ?? defaultVal);
-        debug(`promptSlider result: ${val}`);
-        return val;
-      }
-    },
-    render: function() { wireSlider(this.element); },
-    rejectClose: false
-  });
+  const val = await libDialogs().promptSlider(title, content, inputId, min, max, defaultVal, "d6");
+  debug(`promptSlider result: ${val}`);
+  return val;
 }
 
 // ── Roll inspection helpers ───────────────────────────────────────────────────

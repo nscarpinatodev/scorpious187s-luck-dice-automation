@@ -25,6 +25,11 @@ jobs:
         with:
           node-version: 22
 
+      # The scripts import scorpious187s-lib by relative path, as they do in
+      # Foundry's modules folder, so the tests need it checked out alongside.
+      - name: Fetch the shared library
+        run: git clone --depth 1 https://github.com/nscarpinatodev/scorpious187s-lib.git ../scorpious187s-lib
+
       - name: Run tests
         run: |
           # Native-mode modules against a fake Foundry / dnd5e (tests/env.mjs).
