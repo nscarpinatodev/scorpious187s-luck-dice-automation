@@ -88,7 +88,29 @@ test("a creature the wall cuts through: the caster's player picks the side; the 
   assert.match(asked.content, /cuts through <strong>Goblin\d*<\/strong>/);
   assert.deepEqual(asked.buttons.map(b => b.label), ["Push to the south side", "Push to the north side"]);
   assert.deepEqual([goblin.moved.x, goblin.moved.y], [100, 0]);
-  assert.deepEqual(goblin.moved.options, { [MODULE_ID]: { forced: true } });   // no opportunity attacks
+  // No opportunity attacks; and not stopped by the new walls, which stand in its space by now.
+  assert.deepEqual(goblin.moved.options, { constrainOptions: { ignoreWalls: true }, [MODULE_ID]: { forced: true } });
+});
+
+test("a creature isn't pushed through a wall that was already there; one shut in stays", async () => {
+  const goblin = creature("Goblin", 1, 1);                   // occupies 100..200 × 100..200
+  const wall = region([{ type: "line", x: 0, y: 150, length: 400, width: 2, rotation: 0 }]);
+  let asked = null, shut = (from, to) => to.y < from.y;      // a dungeon wall to the north
+  prompts.choice = async (title, content, buttons) => { asked = buttons.map(b => b.label); return buttons[0].action; };
+  const sceneBefore = canvas.scene, canvasBefore = CONFIG.Canvas;
+  canvas.scene = scene;
+  goblin.parent = scene;
+  // The spell's own walls aren't up yet when the ways out are tested.
+  CONFIG.Canvas = { polygonBackends: { move: { testCollision: (from, to) => { assert.equal(created.length, 0); return shut(from, to); } } } };
+  try {
+    await buildWallsGM({ identifier: "wall-of-force", regions: [wall.uuid], spell: "Wall of Force" });
+    assert.deepEqual(asked, ["Push to the south side"]);
+    assert.deepEqual([goblin.moved.x, goblin.moved.y], [100, 200]);
+    goblin.moved = null; asked = null; created = []; shut = () => true;
+    await buildWallsGM({ identifier: "wall-of-force", regions: [wall.uuid], spell: "Wall of Force" });
+    assert.equal(asked, null);
+    assert.equal(goblin.moved, null);
+  } finally { canvas.scene = sceneBefore; CONFIG.Canvas = canvasBefore; }
 });
 
 test("segment / rectangle crossing, and push options clear of every wall", () => {
