@@ -9,7 +9,7 @@
 // rules (its source: 2014 or 2024):
 //   2014 — a creature starts its turn there, or enters it for the first time on a turn;
 //   2024 — a creature enters it (or the area moves onto it) or ends its turn
-//          there, at most once per turn;
+//          there, at most once per turn (the cast's own save or damage counts);
 //   and the spells that differ from these (AREA_TIMING): 2024 Web and both Stinking Clouds act at the start of a
 //          turn, 2014 Insect Plague, Incendiary Cloud and Wall of Thorns at the end.
 // A trigger runs the spell's save through the save automation setting (request
@@ -22,7 +22,7 @@
 import { requestApplyDamage } from "./apply.mjs";
 import { automateSaves } from "./saves.mjs";
 import { MODULE_ID, debug, getSaveAutomation, getPrimaryGM, isLingeringAreasEnabled, pendingLuckDamage, socket, NO_DIALOG, antimagicStops, isLike } from "./shared.mjs";
-import { regionsOf } from "./targeting.mjs";
+import { regionsOf, tokensInActivityArea } from "./targeting.mjs";
 
 export const LINGERING_FLAG = "lingering";
 
@@ -84,6 +84,10 @@ export async function recordLingeringArea(activity, usageConfig, results) {
     scaling: Number(usageConfig?.scaling ?? item.flags?.dnd5e?.scaling ?? 0) || 0,
     rules: rulesOf(item), usage: results?.message?.id ?? null, concentration: concentration?.uuid ?? null
   };
+  // Who the cast itself affects, and on which turn: where the spell acts once per turn, that was it. Only when the cast
+  // runs the same activity as a trigger does (2024 Wall of Thorns' first save is another one).
+  const turn = currentTurn();
+  if (turn && trigger.id === activity.id) data.cast = { turn, tokens: tokensInActivityArea(activity, regions).map(t => t.id) };
   for (const region of regions) {
     // The caster placed it, so usually owns it; otherwise the primary GM tags it.
     if (region.isOwner !== false) await region.setFlag(MODULE_ID, LINGERING_FLAG, data);
@@ -196,6 +200,7 @@ export async function triggerArea(region, tokenDoc, kind, turn = currentTurn()) 
   // end once too, for a turn the GM went back from and comes to again.
   const limit = `${region.id}:${tokenDoc.id}${timing.once ? "" : `:${kind}`}`;
   if (turn && lastTriggered.get(limit) === turn) return false;
+  if (turn && timing.once && data.cast?.turn === turn && data.cast.tokens?.includes?.(tokenDoc.id)) return false;
 
   const activity = await areaActivity(data);
   if (!activity || !affects(activity, tokenDoc)) return false;

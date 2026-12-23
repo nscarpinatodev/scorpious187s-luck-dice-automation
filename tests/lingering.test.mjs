@@ -97,6 +97,35 @@ test("2024: entering or ending a turn there, once per turn; not start of turn", 
   assert.equal(await triggerArea(r, goblin, "enter"), true);
 });
 
+test("2024: the cast's own save counts as that turn's; creatures it didn't affect still trigger", async () => {
+  const s = spell({ identifier: "moonbeam", rules: "2024", range: "ft" });
+  const inside = makeToken("in", "In").document, later = makeToken("later", "Later").document;
+  game.combat = { id: "c", started: true, round: 1, turn: 0 };
+  const r = region(["in"]);
+  await recordLingeringArea(s.activities.get("cast"), {}, { templates: [r] });
+  assert.deepEqual(r.getFlag(MODULE_ID, LINGERING_FLAG).cast, { turn: "c:1:0", tokens: ["in"] });
+  assert.equal(await triggerArea(r, inside, "enter"), false);              // left and came back, the same turn
+  assert.equal(await triggerArea(r, inside, "end", "c:1:0"), false);       // cast on its own turn
+  assert.equal(await triggerArea(r, later, "enter"), true);
+  assert.equal(await triggerArea(r, inside, "end", "c:1:1"), true);        // the next turn is a new one
+  assert.equal(await triggerArea(r, inside, "end", "c:2:0"), true);
+});
+
+test("the cast doesn't count where only entering is limited, where it's another activity, or out of combat", async () => {
+  const goblin = makeToken("g", "Goblin").document;
+  game.combat = { id: "c", started: true, round: 1, turn: 0 };
+  const cast = async (s) => { const r = region(["g"]); await recordLingeringArea(s.activities.get("cast"), {}, { templates: [r] }); return r; };
+  assert.equal(await triggerArea(await cast(spell({ identifier: "moonbeam", rules: "2014", range: "ft" })), goblin, "enter"), true);
+  assert.equal(await triggerArea(await cast(spell({ identifier: "web", rules: "2024", range: "ft" })), goblin, "enter"), true);
+  const other = await cast(spell({ identifier: "wall-of-thorns", rules: "2024", range: "ft", special: true }));
+  assert.equal(other.getFlag(MODULE_ID, LINGERING_FLAG).cast, undefined);
+  assert.equal(await triggerArea(other, goblin, "end", "c:1:0"), true);
+  game.combat = null;
+  const calm = await cast(spell({ identifier: "moonbeam", rules: "2024", range: "ft" }));
+  assert.equal(calm.getFlag(MODULE_ID, LINGERING_FLAG).cast, undefined);
+  assert.equal(await triggerArea(calm, goblin, "enter"), true);
+});
+
 test("the caster isn't hit by their own emanation; allies aren't where the caster chooses", async () => {
   const s = spell({ choice: true });
   makeToken("foe", "Foe", { disposition: -1 });
